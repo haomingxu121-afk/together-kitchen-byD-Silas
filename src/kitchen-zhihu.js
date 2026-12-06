@@ -150,7 +150,7 @@ function originPreview(rec) {
   return '<p class="zh-hint">'+esc(scope)+'</p><details class="zh-origin" open><summary>'+(o.path==='pasted'?'粘贴片段':'知乎原文')+'做法 · ' + o.steps.length + ' 步' + (o.partial ? '（后面没读完）' : '') + '</summary><ol>' +
     o.steps.map(s => '<li' + (o.numbered ? ' value="' + s.n + '"' : '') + '>' + (/^第 \d+ 步$/.test(s.title) ? '' : '<b>' + esc(s.title) + '</b> ') + esc(s.text) + '</li>').join('') + '</ol></details>';
 }
-function recognize(url,title,excerpt,path='excerpt') {
+function recognize(url,title,excerpt,path='excerpt',allowUntitledSteps=false) {
   const words=title+'。'+(excerpt||'');
   if (!url && path!=='kitchen') return { ok: false, why: '这不是知乎的链接。在知乎点“复制链接”再粘贴过来。' };
   if (!title && !excerpt) return { ok: false, url, why: '只有链接、没有标题，看山认不出是哪道菜。在知乎点“复制链接”时会连标题一起复制，或者在链接后面写上菜名。' };
@@ -218,7 +218,7 @@ function recognize(url,title,excerpt,path='excerpt') {
   if(overflow.length)mapping.push({said:overflow.join('、'),to:'超过四样主料，本次未加入',kind:'skip'});
   const missing = MISSING.filter(w => rest.includes(w));
   if (missing.length) mapping.push({ said: missing.join('、'), to: '厨房里没有，已略过', kind: 'skip' });
-  const origin = window.KitchenOrigin?.fromText(excerpt, { ids, path, kind:vessel==='pot' ? (/汤|羹/.test(name.replace(SOUP_NOISE,''))?'汤':'炖菜') : '' });
+  const origin = window.KitchenOrigin?.fromText(excerpt, { ids, path, allowUntitledSteps, kind:vessel==='pot' ? (/汤|羹/.test(name.replace(SOUP_NOISE,''))?'汤':'炖菜') : '' });
   importMushroomSauce(dish,words,mapping);
   if(!dish.technique||origin){const flavor=dish.flavor;applyOrigin(dish, mapping, origin);if(dish.technique)dish.flavor=flavor;}
   for(const row of mapping.filter(x=>x.kind==='ok')){const it=items.find(i=>(hits.filter(h=>h[1]===i.id).map(h=>h[0]).includes(row.said)||row.said===nm(i.id)));if(it)row.to=describeItem(it);}
@@ -404,6 +404,9 @@ async function open(post) {
 function canReadZhihu() {
   return document.documentElement.hasAttribute('data-zhihu-api') && /^https?:$/.test(location.protocol) && navigator.onLine !== false;
 }
+function zhihuApiURL(operation) {
+  return (document.documentElement.dataset.zhihuApi || '') + '/api/zhihu/' + operation;
+}
 let pendingImport=null;
 
 function cancelImport(){pendingImport?.cancel()}
@@ -429,7 +432,7 @@ function previewImport(text,confirm,roomLeft=()=>8){
      if(!name||seen.has(name))continue;
      seen.add(name);
      const excerpt=String(row.text||'').slice(0,12000);
-     const rec=recognize(source.url,name,excerpt,basis==='pasted'?'pasted':'excerpt');
+     const rec=recognize(source.url,name,excerpt,basis==='pasted'?'pasted':'excerpt',!!row.inferredName);
      rec.title=source.title||'查看知乎原文';
      rec.name=name;
      if(rec.ok){
@@ -555,7 +558,7 @@ function previewImport(text,confirm,roomLeft=()=>8){
  supplement.hidden=false;body.textContent='看山在读这条回答…';
  const timer=setTimeout(()=>controller.abort(),18000);
  (async()=>{
-   const response=await fetch('/api/zhihu/resolve',{
+   const response=await fetch(zhihuApiURL('resolve'),{
      method:'POST',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({url:parsed.url,title:parsed.title}),signal:controller.signal
    });
@@ -605,7 +608,7 @@ document.addEventListener('kitchen-preview-form',async event=>{
  if(!canReadZhihu()){target.innerHTML='离线版可在下面粘贴原文和链接。 '+external;return;}
  target.textContent='正在知乎查找菜谱…';const timer=setTimeout(()=>run.abort(),12000);
  try{
-  const response=await fetch('/api/zhihu/find',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,items,vessel:form.dataset.vessel}),signal:run.signal});
+  const response=await fetch(zhihuApiURL('find'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,items,vessel:form.dataset.vessel}),signal:run.signal});
   if(!response.ok)throw Error();
   const payload=await response.json();if(!Array.isArray(payload))throw Error();
   if(findRuns.get(form)!==run)return;

@@ -21,6 +21,8 @@ const webLink = /https?:\/\/[^\s"'<>【】，。；！？（）()[\]]+/gi;
 const creditLine = /^[ \t]*(?:作者[：:][^\n]*|链接[：:][^\n]*https?:\/\/[^\n]*|来源[：:][ \t]*知乎[ \t]*|著作权归作者所有[^\n]*|商业转载请联系作者获得授权[^\n]*|非商业转载请注明出处[^\n]*)$/gm;
 function sourceLayout(input) {
   return String(input||'').slice(0,12000).replace(/\r\n?/g,'\n')
+    .replace(/\\[ \t]*(?=\n|$)/g,'')
+    .replace(/\\[ \t]+(?=(?:作者|链接|来源)[：:]|著作权归作者所有)/g,'\n')
     .replace(/(?:^|[ \t]+)(作者[：:][ \t]*[^\n：:]{1,40}?)[ \t]+(?=链接[：:][ \t]*\[?https?:\/\/)/gm,'\n$1\n')
     .replace(/(来源[：:][ \t]*知乎)[ \t]+(?=著作权归作者所有)/g,'$1\n')
     .replace(/(?:^|[ \t]+)(-{3,}|\*{3,}|_{3,})[ \t]+(#{1,6}[ \t]+[\u3400-\u9fff]{2,24})(?=[ \t\n]|$)[ \t]*/gm,'\n$1\n$2\n');
@@ -74,16 +76,17 @@ function methodLayout(text) {
 function sectionText(value) {
   return value.trim().replace(/(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,})$/, '').trimEnd();
 }
-// 截取到的第一道菜可能缺了标题。只有食材表中的主料和正文中的烹调动作对应时才起显示名。
+// 首道菜可能从操作段开始。没有食材表时，须有下一道的明确边界和连续操作作为依据。
 function untitledDish(prefix, ingredients, explicitNext) {
   const text=sectionText(prefix);
   const layout=methodLayout(text);
   const list=/^[ \t]*(?:主要食材|主料|食材|用料|原料|材料)[ \t]*[：:][ \t]*([^\n]+)/m.exec(layout);
-  if (!list) return null;
-  const first=list[1].split(/[、,，；;]/)[0];
+  const firstStep=!list && explicitNext ? methodParagraphs(layout,true)[0]?.text : '';
+  if (!list && !firstStep) return null;
+  const first=(list?.[1] || firstStep).split(/[、,，；;。]/)[0];
   const food=ingredients.filter(x=>first.includes(x)).sort((a,b)=>b.length-a.length)[0] || first.match(commonFoods)?.[0];
   if (!food) return null;
-  const body=layout.slice(list.index+list[0].length);
+  const body=list ? layout.slice(list.index+list[0].length) : layout;
   for (const clause of body.split(/[。！？；，,\n]/)) {
     const at=clause.indexOf(food);
     if (at<0) continue;
@@ -274,11 +277,11 @@ function clean(raw) {
     techniques: techs, steps
   };
 }
-// 只从独占一行的做法标题之下读取操作段，遇到下一节或正文说明即结束。
-function methodParagraphs(text) {
+// 无标题模式只用于已隔开的首道菜。说明性文字不能单独构成一组做法。
+function methodParagraphs(text, allowUntitledSteps=false) {
   const lines=methodLayout(String(text||'').replace(/\r\n?/g,'\n')).split('\n');
   const title=lines.findIndex(line=>methodTitle.test(line));
-  if (title<0) return [];
+  if (title<0 && !allowUntitledSteps) return [];
   const steps=[];
   for (const line of lines.slice(title+1).flatMap(s=>s.split(/(?<=[。！？])[ \t]+/))) {
     const quote=line.trim();
@@ -293,7 +296,7 @@ function methodParagraphs(text) {
 function fromText(text, extra = {}) {
   const ex = extract(text);
   const numbered=ex.steps.length>0;
-  const steps=numbered ? ex.steps : methodParagraphs(text);
+  const steps=numbered ? ex.steps : methodParagraphs(text,extra.allowUntitledSteps);
   if (!steps.length) return null;
   const techs = techniques(text);
   const partial=numbered ? ex.partial : /(?:…|\.{3})$/.test(steps.at(-1).quote);

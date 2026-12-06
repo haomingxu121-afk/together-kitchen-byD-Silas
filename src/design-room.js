@@ -306,6 +306,7 @@ function recipeSteps(p){
 }
 function currentView(){
  const hash=previewRoute().slice(1);
+ if(hash==='reset-game')return 'board';
  if(!hash){
   const params=new URLSearchParams(location.search);
   if(params.get('try')==='one-dinner')return 'board';
@@ -1284,7 +1285,12 @@ function paint(focusMain=false,modeSwitch=false){
  window.KitchenMotion?.roomChanged(view);
  window.KitchenBaking.watchOven();
  petSync();
- window.KitchenGuide?.firstVisit(view);
+ if(previewRoute()==='#reset-game'){
+  previewHistory.replaceState(history.state,'','#board');
+  root.querySelector('.mast-menu').open=true;
+  root.querySelector('.mast-settings').open=true;
+  root.querySelector('[data-do="clearHistory"]').focus();
+ }else window.KitchenGuide?.firstVisit(view);
  document.title=({garden:'看山的菜园',demo:'快速体验路线',plan:'本餐计划',choose:'选择做菜方式',sweet:'甜品台与备菜台',kitchen:'厨房',room:'手绘厨房',zhcook:'从知乎导入',knowledge:'看山的做菜经验',fridge:'我的冰箱',board:'菜品设计室',table:'我的餐桌',gift:'朋友的菜单',book:'收藏册',diy:'看山挑战',diary:'看山的厨房日记'})[view]+' · 一起厨房';
 }
 function pathChanged(modeSwitch=false){

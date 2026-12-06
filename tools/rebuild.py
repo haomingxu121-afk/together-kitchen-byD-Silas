@@ -71,14 +71,40 @@ online = online.replace('<html lang="zh-CN"', '<html data-zhihu-api lang="zh-CN"
 online = re.sub(r'<script id="kitchen-preview".*?</script>', '', online, count=1, flags=re.S)
 a=online.index('  const encoded=')
 b=online.index('  const images=',a)
-online=online[:a]+"""  const loadStyle=name=>new Promise((resolve,reject)=>{
-    const link=document.createElement('link');link.rel='stylesheet';link.href=name;
-    link.onload=resolve;link.onerror=()=>reject(Error(name));document.head.append(link);
+online=online[:a]+"""  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const fetchRetry=async(url,tries=3)=>{
+    let last;
+    for(let i=0;i<tries;i++){
+      try{
+        const res=await fetch(i?url+'?retry='+i:url);
+        if(res.ok)return res;
+        last=Error(url+' '+res.status);
+      }catch(error){last=error;}
+      if(i<tries-1)await wait(300*(i+1));
+    }
+    throw last||Error(url);
+  };
+  const loadStyle=(name,attempt=0)=>new Promise(resolve=>{
+    const link=document.createElement('link');link.rel='stylesheet';
+    link.href=attempt?name+'?retry='+attempt:name;
+    let settled=false;
+    link.onload=()=>{if(settled)return;settled=true;resolve(name);};
+    link.onerror=()=>{
+      if(settled)return;settled=true;link.remove();
+      if(attempt<2){
+        console.warn('[一起厨房] 样式加载失败，正在重试：'+name);
+        setTimeout(()=>loadStyle(name,attempt+1).then(resolve),300*(attempt+1));
+      }else{
+        console.warn('[一起厨房] 样式加载失败，已跳过：'+name);
+        (window.__kitchenStyleFailures=window.__kitchenStyleFailures||[]).push(name);
+        resolve(name);
+      }
+    };
+    document.head.append(link);
   });
-  const [pack]=await Promise.all([fetch('kitchen-data.json').then(r=>{
-    if(!r.ok)throw Error('kitchen-data.json');
+  const [pack]=await Promise.all([fetchRetry('kitchen-data.json').then(r=>{
     progress(30,'食材下锅…',1000);return r.json();
-  }),..."""+compact(css_files)+""".map(loadStyle)]);
+  }),..."""+compact(css_files)+""".map(name=>loadStyle(name))]);
   progress(60,'翻炒中，香味出来啦…',1300);
 """+online[b:]
 online=online.replace("window.self===window.top&&location.protocol==='file:'","window.self===window.top").replace("document.addEventListener('click',e=>{\n   const a=e.target.closest('a[href]')","document.addEventListener('click',async e=>{\n   const a=e.target.closest('a[href]')")

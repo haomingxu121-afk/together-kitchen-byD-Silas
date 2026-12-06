@@ -26,6 +26,9 @@ ${tofuSteps.join('\n\n')}
 链接：[${answer}](${answer})
 来源：知乎
 著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。`;
+const headerless = pasted.slice(pasted.indexOf(tofuSteps[0]));
+const markdownCopy = headerless.replace('\n作者：', '\n\n\\\n\\\n作者：')
+  .replace(/\n(?=链接：|来源：|著作权)/g, '\\\n');
 const footer = /作者[：:]|链接[：:]|来源[：:]|著作权|转载请|注明出处|https?:\/\//;
 const offlineFile = process.argv[2] || path.join(__dirname, '../一起厨房-Step-3-离线版.html');
 const screenshotDir = process.argv[3];
@@ -39,12 +42,12 @@ function paste(field, text) {
   }, text);
 }
 
-async function runCase(browser, url, {width, online, both, supplement = false, folded = false}) {
+async function runCase(browser, url, {width, online, both, supplement = false, folded = false, text = pasted}) {
   const page = await browser.newPage({viewport:{width,height:width === 375 ? 812 : 850}, offline:!online, hasTouch:width === 375, reducedMotion:'reduce'});
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   try {
-    await page.goto(url+'#zhcook');
+    await page.goto(url+'#zhcook', {waitUntil:'domcontentloaded', timeout:60000});
     const field = page.locator('#zh-link');
     await field.waitFor();
     await page.evaluate(() => KitchenGuide.skipTours());
@@ -54,10 +57,10 @@ async function runCase(browser, url, {width, online, both, supplement = false, f
       await dialog.locator('[data-import-body] h3').filter({hasText:'豆腐'}).waitFor();
       assert.equal(await dialog.getByRole('checkbox').count(), 0);
       await dialog.locator('[data-import-supplement] > summary').click();
-      await dialog.locator('[data-import-extra]').fill(pasted);
+      await dialog.locator('[data-import-extra]').fill(text);
       await dialog.locator('[data-import-parse]').click();
     } else {
-      await paste(field, folded ? pasted.replace(/\s+/g,' ') : pasted);
+      await paste(field, folded ? text.replace(/\s+/g,' ') : text);
     }
 
     const options = dialog.getByRole('checkbox');
@@ -90,6 +93,7 @@ async function runCase(browser, url, {width, online, both, supplement = false, f
       const content = [row.reading?.quote, ...(row.origin?.steps || []).map(s => `${s.text} ${s.quote || ''}`)].join('\n');
       assert.doesNotMatch(content, footer);
       if (ids.includes('tofu')) {
+        assert.equal(row.name, '煎豆腐');
         assert(both, '未选豆腐时不应加入这道菜');
         assert.deepEqual(ids, ['tofu']);
         assert.equal(row.origin?.numbered, false);
@@ -105,7 +109,7 @@ async function runCase(browser, url, {width, online, both, supplement = false, f
     }
     assert.equal(rows.filter(row => row.items.some(i => i.id === 'tofu')).length, both ? 1 : 0);
     assert.deepEqual(errors, []);
-    console.log(`PASS ${online ? '网页版' : '离线版'} ${width}px，${supplement ? '补充原文' : '粘贴原文'}，${both ? '两道均加入' : '只加入番茄炒鸡蛋'}`);
+    console.log(`PASS ${new URL(url).host || '离线版'} ${width}px，${text===pasted?'含食材表':'无标题无食材表'}，${supplement ? '补充原文' : '粘贴原文'}，${both ? '两道均加入' : '只加入番茄炒鸡蛋'}`);
   } finally {
     await page.close();
   }
@@ -131,6 +135,13 @@ async function main() {
     await runCase(browser, pathToFileURL(path.resolve(offlineFile)).href, {width:1280, online:false, both:true});
     await runCase(browser, onlineUrl, {width:375, online:true, both:false, folded:true});
     await runCase(browser, onlineUrl, {width:375, online:true, both:true, supplement:true});
+    await runCase(browser, pathToFileURL(path.resolve(offlineFile)).href, {width:1280, online:false, both:true, text:markdownCopy});
+    await runCase(browser, onlineUrl, {width:375, online:true, both:true, text:headerless, folded:true});
+    await runCase(browser, onlineUrl, {width:375, online:true, both:false, text:markdownCopy, supplement:true});
+    if (process.env.KITCHEN_LIVE_URL) {
+      await runCase(browser, process.env.KITCHEN_LIVE_URL, {width:1280, online:true, both:true, text:markdownCopy});
+      await runCase(browser, process.env.KITCHEN_LIVE_URL, {width:375, online:true, both:false, text:headerless});
+    }
     assert(responses > 0, '需要实际通过本机代理读取模拟单菜摘要');
   } finally {
     global.fetch = nativeFetch;
