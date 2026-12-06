@@ -5,6 +5,7 @@ assets/soundscape/offline.js
 kitchen-music.js
 kitchen-interaction-sounds.js
 kitchen-assets.js
+kitchen-next.js
 dish-notebook.js
 design-pantry.js
 design-engine.js

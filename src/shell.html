@@ -1,18 +1,19 @@
 <!doctype html><html lang="zh-CN" class="ga-theme"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#faf6eb"><meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; form-action 'none'; img-src data: blob:; font-src data:; media-src data: blob:;"><title>一起厨房 · 水彩厨房</title><link rel="icon" href="data:,"><style>
-body{margin:0;background:#f7f4e9}
-#preview-load{position:fixed;inset:0;z-index:2147483646;display:grid;place-content:center;justify-items:center;background:#f7f4e9;color:#365544;font:15px/1.5 system-ui;text-align:center;transition:opacity .35s}
+body{margin:0;background:#f8f4eb}
+#preview-load{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;background:#f8f4eb;color:#30483b;font:16px/1.4 system-ui;text-align:center;transition:opacity .35s}
+#preview-load .load-art{position:relative;width:min(100vw,100vh,640px);width:min(100vw,100svh,640px);aspect-ratio:1;background:#f8f4eb}
+#preview-load img{position:absolute;left:0;top:0;display:block;width:100%;height:auto}
+#preview-load .vapor{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#preview-load .load-track{position:absolute;left:24.8%;top:81%;width:50.4%;height:0.5%;background:#dcd5c8;border-radius:4px;overflow:hidden}
+#preview-load .load-track i{display:block;height:100%;width:0;background:#a35232}
+#preview-load .load-label{position:absolute;left:0;right:0;top:83.4%;margin:0;font:500 clamp(12px,2.4vw,15px)/1.4 SimSun,serif;color:#29493c}
+#preview-load .vapor path{fill:none;stroke:#fff5dd;stroke-width:5.4;filter:drop-shadow(0 1px 1.6px rgba(123,72,38,.38));stroke-linecap:round;animation:kitchenLoadRise 2.5s ease-in-out infinite}
+#preview-load .vapor path:nth-child(2){animation-delay:-.85s}
+#preview-load .vapor path:nth-child(3){animation-delay:-1.7s}
+@keyframes kitchenLoadRise{0%{opacity:0;transform:translateY(4px)}25%{opacity:.96}68%{opacity:.85}82%{opacity:.48}100%{opacity:0;transform:translateY(-17px)}}
+@media(prefers-reduced-motion:reduce){#preview-load .vapor path{animation:none;opacity:0}}
 #preview-load.ready{opacity:0;pointer-events:none}
-#preview-load h1{font:600 34px/1.3 Georgia,serif;letter-spacing:.15em;margin:12px 0}
-#preview-load .steam{animation:potSteam 1.9s ease infinite}
-#preview-load .track{width:126px;height:2px;background:#d9ddc8;overflow:hidden}
-#preview-load .track i{display:block;width:46%;height:100%;background:#6e8a66;animation:potBar 1.6s ease-in-out infinite}
-#preview-load p{display:grid;margin:.75em 0;color:#606e5c}
-#preview-load p span{grid-area:1/1;opacity:0;animation:potTip 4.5s infinite}
-#preview-load p span:nth-child(2){animation-delay:1.5s}#preview-load p span:nth-child(3){animation-delay:3s}
-@keyframes potSteam{from{transform:translateY(3px);opacity:.1}55%{opacity:.8}to{transform:translateY(-5px);opacity:0}}
-@keyframes potBar{from{transform:translateX(-100%)}to{transform:translateX(220%)}}
-@keyframes potTip{0%,33.33%,100%{opacity:0}4%,29%{opacity:1}}
-@media(prefers-reduced-motion:reduce){#preview-load *{animation:none!important}#preview-load p span:first-child{opacity:1}#preview-load{transition:none}}
+@media(prefers-reduced-motion:reduce){#preview-load{transition:none}}
 </style></head><body><svg width="0" height="0" aria-hidden="true" focusable="false"
         style="position:absolute;width:0;height:0;overflow:hidden">
      <defs>
@@ -32,14 +33,49 @@ body{margin:0;background:#f7f4e9}
 <dialog id="studio-dialog"></dialog>
 <div id="studio-notice" role="status" aria-live="polite"></div>
 <noscript>请开启 JavaScript，以便选食材、试做法和生成采购清单。</noscript>
-<div id="preview-load" role="status" aria-label="正在打开一起厨房"><svg width="100" height="74" viewBox="0 0 100 74" fill="none" stroke="#536e53" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><g class="steam"><path d="M38 23q-6-6 0-12m13 13q6-7 0-17m14 16q-5-6 0-12"/></g><path fill="#ecd7ad" d="M18 39q1 26 15 27h36q12-2 14-27z"/><path d="M15 39q34-13 70 0zM44 29q5-10 13 0M18 45H9m74 0h8"/></svg><h1>一起厨房</h1><div class="track" aria-hidden="true"><i></i></div><p aria-hidden="true"><span>看山正在系围裙…</span><span>灶里的火生起来了…</span><span>摆好案板，马上就开张…</span></p></div><script id="kitchen-preview" type="application/octet-stream">__PAYLOAD__</script><script>'use strict';
+<div id="preview-load" role="status" aria-live="polite"><div class="load-art"><img width="1254" height="988" fetchpriority="high" src="assets/opening/kanshan-cooking.webp" alt="一起厨房。和看山一起，做一桌好菜。看山系着围裙炒菜，小动物围在身旁。"><svg class="vapor" aria-hidden="true" viewBox="0 0 1254 1254"><path d="M602 780c12-12-9-19-1-33"/><path d="M624 778c13-14-10-22-1-39"/><path d="M648 780c9-10-7-17 0-29"/></svg><div class="load-track" aria-hidden="true"><i></i></div><p class="load-label">0%　热锅起油…</p></div></div>
+<script id="kitchen-preview" type="application/octet-stream">__PAYLOAD__</script><script>'use strict';
 (async()=>{
  const note=document.getElementById('preview-load');
  try{
+  const bar=note.querySelector('.load-track i'), label=note.querySelector('.load-label');
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  function paint(){
+   if(document.hidden)return Promise.resolve();
+   return new Promise(resolve=>{
+    let frame;
+    function finish(){cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',finish);resolve();}
+    document.addEventListener('visibilitychange',finish);
+    frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(finish)});
+   });
+  }
+  function hold(ms){
+   if(document.hidden||reducedMotion.matches)return Promise.resolve();
+   return new Promise(resolve=>{
+    const timer=setTimeout(finish,ms);
+    function finish(){clearTimeout(timer);document.removeEventListener('visibilitychange',finish);resolve();}
+    document.addEventListener('visibilitychange',finish);
+   });
+  }
+  // Loading continues while each caption is on screen.
+  let presentation=hold(1000);
+  function progress(percent,text,duration){
+   presentation=presentation.then(()=>{
+    if(!label.isConnected)return;
+    bar.style.width=percent+'%';
+    label.textContent=percent+'%　'+text;
+    return hold(duration);
+   });
+  }
+  await paint();
   const encoded=document.getElementById('kitchen-preview').textContent.trim();
   const bin=Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  progress(30,'食材下锅…',1000);
+  await paint();
   const pack=JSON.parse(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  progress(60,'翻炒中，香味出来啦…',1300);
   const images=pack.images;
+  window.KitchenAudioFiles=pack.audio;
   const raw=/((?:(?:\.\.\/)+)?(?:assets|artbook\/(?:cutouts|layers|table-paintings))\/[A-Za-z0-9_+./-]+\.webp)/g;
   const expand=t=>String(t).replace(raw,path=>images[path.replace(/^(?:\.\.\/)+/,'')]||path);
   window.KanshanCopyPack=pack.copyPack;window.KitchenPortable={knowledge:pack.knowledge,images};
@@ -191,10 +227,17 @@ body{margin:0;background:#f7f4e9}
    if(article){body.innerHTML=article;if(fragment)body.querySelector('#'+CSS.escape(fragment))?.scrollIntoView();}
    else body.append(node('p','当前预览没有收录这条资料。'));
   },true);
+  progress(90,'马上出锅…',1000);
+  await paint();
   const style=document.createElement('style');style.textContent=expand(pack.css);document.head.append(style);
   document.getElementById('kitchen-preview').remove();
   for(const source of pack.scripts){const s=document.createElement('script');s.textContent=source;document.body.append(s);s.remove()}
-  if(!window.KitchenRoom)throw Error('案板未就绪');note.classList.add('ready');setTimeout(()=>note.remove(),350);
+  if(!window.KitchenRoom)throw Error('案板未就绪');
+  progress(100,'开饭咯！',700);
+  await presentation;
+  note.classList.add('ready');
+  await hold(350);
+  note.remove();
  }catch(error){note.classList.remove("ready");document.body.append(note);note.textContent='预览未能启动。请用支持 JavaScript 和 gzip 解压的近期浏览器打开这个 HTML。';console.error(error)}
 })();
 </script></body></html>

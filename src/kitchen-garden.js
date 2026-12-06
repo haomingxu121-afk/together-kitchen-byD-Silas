@@ -119,18 +119,19 @@ function plant(i,id=picked()){
 }
 function water(i){const p=st.plots[i];if(!p||p.water===day()||state(p,Date.now())===3)return;
  p.water=day();p.waters=count(p.waters)+1;p.boost=(p.boost||0)+duration(p)*.1;today().acted=1;notice='浇好了，'+word(p.id)+'的生长时间缩短了一成。';}
+let harvestNext=null;
 function harvest(i){
  const p=st.plots[i];if(!p||state(p,Date.now())<3)return;
  settle(p,Date.now());const n=crops[p.id].yieldCount*(p.mut==='giant'?2:1);
  if(!p.mut){const q=((st.harvestPlots??={})[p.id]??=[]);while(q.length<(st.basket[p.id]||0))q.push(null);for(let j=0;j<n;j++)q.push(i+1);}
  const bag=p.mut?st.mbasket:st.basket,k=p.mut?p.id+':'+p.mut:p.id;bag[k]=(bag[k]||0)+n;
  const d=st.dex[p.id]||{n:0,mut:[]};d.n++;if(p.mut&&!d.mut.includes(p.mut))d.mut.push(p.mut);st.dex[p.id]=d;
- st.plots[i]=null;today().acted=1;tab='basket';notice='收下 '+n+' 份'+(names[p.mut]||'')+word(p.id)+'。';window.KitchenSound?.play?.('sprout');
+ harvestNext={id:p.id,mutated:!!p.mut};st.plots[i]=null;today().acted=1;tab='basket';notice='收下 '+n+' 份'+(names[p.mut]||'')+word(p.id)+'。';window.KitchenSound?.voice?.('happy');
 }
 function sell(k){const mut=knownMut(k);if(!known(k)&&!mut)return;
  const b=mut?st.mbasket:st.basket;if(!b[k])return;
  if(!mut)st.harvestPlots?.[k]?.shift();if(!--b[k])delete b[k];const [id,kind]=k.split(':'),n=prices[kind]||1;
- credit(n,'送给看山');notice='送了 1 份'+(names[kind]||'')+word(id)+'，收下 '+n+' 张种子券。';
+ credit(n,'送给看山');harvestNext={sold:true};window.KitchenSound?.voice?.('happy');notice='送了 1 份'+(names[kind]||'')+word(id)+'，收下 '+n+' 张种子券。';
 }
 // Coordinates in the garden painting, measured at the centre of each earthen bed.
 const beds=[[49,41],[25,52],[73,52],[49,67],[18,75],[80,74]];
@@ -144,6 +145,12 @@ function tile(i,now){
  return '<button class="gd-bed" data-gd="bed" data-i="'+i+'" type="button" aria-pressed="'+(selected===i)+'" aria-label="第'+numbers[i]+'畦，'+status+'" style="--x:'+x+'%;--y:'+y+'%;--order:'+i+'">'+plants+'<span class="gd-marker'+(s===3?' gd-ready':'')+'">'+(s===3?'✓':numbers[i])+'</span></button>';
 }
 function detail(now){
+ if(harvestNext){
+  const {id,mutated,sold}=harvestNext;
+  if(sold)return window.KitchenNext.card('种子券收好了，咱们去小铺挑点东西吧。',button('tab','逛看山小铺 →','data-id="shop"'));
+  if(mutated)return window.KitchenNext.card('这次收到了变异作物，收获篮里可以把它送给我换券。',button('tab','打开收获篮 →','data-id="basket"'));
+  return window.KitchenNext.card(word(id)+'刚从地里摘下来，带上案板做道菜吧。','<button type="button" class="next-action" data-story="season" data-value="'+id+'">带'+word(id)+'上案板 →</button>');
+ }
  if(tab==='decor')return '<div><small>菜园布置</small><p>'+decor.message()+'</p></div>'+button('tab','种菜','data-id="seeds"');
  if(window.KitchenGardenMap?.region()==='meadow')return '<div><small>树荫草坪</small><p>摆件可以放在树下，也可以沿小路挪回菜地。</p></div>'+button('tab','布置草坪','data-id="decor"');
  const p=st.plots[selected],s=p?state(p,now):-1,id=picked();
@@ -181,14 +188,48 @@ function tabButtons(){return Object.entries(tabs).map(([k,name])=>'<button data-
 function wallet(){return '<span>种子券</span><b>'+st.tickets+'</b><button type="button" data-gd="tab" data-id="shop" class="gds-shop-link" aria-controls="gd-tools">看山小铺 ›</button>'}
 function banner(){const t=window.KitchenSeasons?.term?.()?.name;return (t?t+' · ':'')+(lucky(Date.now())?'今天成熟的作物更容易变异':'当季作物长得更快')}
 function assetHTML(){return '<div class="gd-scenery" aria-hidden="true"><img class="gd-land" src="assets/scenes/garden-yard.webp" alt="" width="1536" height="1024" draggable="false"><img class="gd-land" src="assets/scenes/garden-meadow.webp" alt="" width="1536" height="1024" draggable="false"></div>'}
-let shedOpen=true,hintDone=false;
+const smallGarden=matchMedia('(max-width:760px), (max-width:1000px) and (max-height:500px) and (orientation:landscape)');
+let shedOpen=!smallGarden.matches,hintDone=false;
+function shedLabel(){return shedOpen?'收起园艺工具':'打开园艺工具'}
+function setShed(open){
+ shedOpen=open;
+ const shed=document.getElementById('gd-shed');
+ if(!shed)return;
+ const toggle=shed.parentElement.querySelector('.gd-shed-toggle');
+ toggle.setAttribute('aria-expanded',String(open));
+ toggle.textContent=shedLabel();
+ if(!open&&shed.contains(document.activeElement))toggle.focus({preventScroll:true});
+ shed.inert=!open;
+ shed.dataset.open=String(open);
+}
+smallGarden.addEventListener('change',()=>setShed(!smallGarden.matches));
 function hintSeen(){try{return hintDone||localStorage.getItem('kitchen.garden.hint')==='1'}catch{return hintDone}}
 function dismissHint(event){if(!event.target.closest('#gd-view'))return;
  const hint=document.querySelector('.gd-hint');if(!hint)return;hintDone=true;hint.classList.add('is-seen');try{localStorage.setItem('kitchen.garden.hint','1')}catch{}}
 document.addEventListener('pointerdown',dismissHint);document.addEventListener('click',dismissHint);
 document.addEventListener('click',event=>{
  const toggle=event.target.closest('.gd-shed-toggle'),quick=event.target.closest('.gds-shop-link');if(!toggle&&!quick)return;
- shedOpen=quick?true:!shedOpen;const shed=document.querySelector('.gd-shed');if(shed){shed.dataset.open=String(shedOpen);shed.parentElement.querySelector('.gd-shed-toggle').setAttribute('aria-expanded',String(shedOpen));}
+ setShed(quick?true:!shedOpen);
+});
+// The drawer handle owns its drag. Tabs, tools and the scenery keep their own gestures.
+let handleDrag=null;
+document.addEventListener('pointerdown',e=>{
+ const handle=e.target.closest('.gd-shed-toggle');
+ if(!handle||!smallGarden.matches||!e.isPrimary||e.button!==0)return;
+ handleDrag={id:e.pointerId,start:e.clientY,handle};
+ handle.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointercancel',e=>{if(handleDrag?.id===e.pointerId)handleDrag=null});
+document.addEventListener('pointerup',e=>{
+ if(handleDrag?.id!==e.pointerId)return;
+ const {start,handle}=handleDrag;
+ handleDrag=null;
+ const dy=e.clientY-start;
+ if(Math.abs(dy)<24)return;
+ setShed(dy<0);
+ const suppress=event=>{if(event.detail>0){event.stopImmediatePropagation();event.preventDefault()}};
+ handle.addEventListener('click',suppress,{once:true,capture:true});
+ setTimeout(()=>handle.removeEventListener('click',suppress,true),0);
 });
 function gardenMap(now){
  const editing=tab==='decor';
@@ -209,10 +250,12 @@ function mountMap(now){
  if(fresh)life.mount(map,model);else life.sync(map,model);
 }
 function page(){
+ if(!document.querySelector('#garden-root'))shedOpen=!smallGarden.matches;
  sync();decor.applyOutfit(decor.model(st));const now=Date.now();notice='';selected=Math.max(0,Math.min(5,selected));
+ harvestNext=null;
  const html='<div id="garden-root"><header class="gd-heading"><div><h1 tabindex="-1">看山的菜园</h1><p>'+banner()+'</p></div><div id="gd-wallet" class="gd-wallet">'+wallet()+'</div></header>'+
  '<div class="gd-workspace"><section class="gd-yard" aria-label="菜园">'+gardenMap(now)+'<div class="gd-detail" id="gd-detail">'+detail(now)+'</div></section>'+
- '<button type="button" class="gd-shed-toggle" aria-expanded="'+shedOpen+'">小铺</button><aside class="gd-shed" data-open="'+shedOpen+'" aria-label="园艺工具"><div class="gd-tabs" id="gd-tabs">'+tabButtons()+'</div><div id="gd-tools">'+toolsHTML()+'</div><details class="gd-rules"><summary>种子券从哪里来？</summary><p>心愿每盖一个章、挑战每添一颗星，各得一张。同一天做齐一道菜、一锅汤和一份甜品，还能得一张。</p><p>每天可给每畦浇一次水。金色收成每份换 3 券，巨型收成翻倍、每份换 2 券，彩虹收成每份换 6 券。</p></details></aside></div><p class="gd-note" id="gd-note" role="status" aria-live="polite"></p></div>';
+ '<button type="button" class="gd-shed-toggle" aria-controls="gd-shed" aria-expanded="'+shedOpen+'">'+shedLabel()+'</button><aside class="gd-shed" id="gd-shed" data-open="'+shedOpen+'" '+(shedOpen?'':'inert')+' aria-label="园艺工具"><div class="gd-tabs" id="gd-tabs">'+tabButtons()+'</div><div id="gd-tools">'+toolsHTML()+'</div><details class="gd-rules"><summary>种子券从哪里来？</summary><p>心愿每盖一个章、挑战每添一颗星，各得一张。同一天做齐一道菜、一锅汤和一份甜品，还能得一张。</p><p>每天可给每畦浇一次水。金色收成每份换 3 券，巨型收成翻倍、每份换 2 券，彩虹收成每份换 6 券。</p></details></aside></div><p class="gd-note" id="gd-note" role="status" aria-live="polite"></p></div>';
  queueMicrotask(()=>mountMap(Date.now()));clearTimeout(timer);timer=setTimeout(tick,1000);return html;
 }
 function render(id,html){const el=document.getElementById(id);if(!el||el._gdContent===html)return;el.innerHTML=html;el._gdContent=html}
@@ -352,8 +395,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)endSeedDrag
 const ico='<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M11 21v-9m0 3C4 15 3 10 3 6c6 0 9 4 8 9Zm0-3c0-6 4-10 10-10 0 6-3 10-10 10Z"/></svg>';
 function link(home){load();return '<button type="button" class="'+(home?'tt-note tt-gd':'side-tab gd-tab')+'" data-do="nav" data-val="garden" data-gd="go">'+ico+'<span>菜园</span><i data-gd-count>'+badge()+'</i></button>'}
 function dispatch(b,point){
- const fromWallet=!!b.closest?.('.gd-wallet');
- sync();const {gd:a,id}=b.dataset;let idx=Number(b.dataset.i),reveal='';
+ const fromWallet=!!b.closest?.('.gd-wallet'),fromReceipt=!!b.closest?.('.next-stop');
+ sync();harvestNext=null;const {gd:a,id}=b.dataset;let idx=Number(b.dataset.i),reveal='';
  notice='';
  if(a==='bed'&&Number.isInteger(idx)&&idx>=0&&idx<6)selected=idx;
  else if(a==='tab'&&Object.hasOwn(tabs,id)){if(tab!==id)decor.selectNone();tab=id;}
@@ -366,7 +409,7 @@ function dispatch(b,point){
  save();refresh();badges();
  if(a==='visit'){const piece=document.querySelector('.gds-piece[data-piece="'+CSS.escape(id)+'"]');if(piece)window.KitchenGardenLife?.visit(piece)}
  if(reveal){window.KitchenGardenMap.navigate(reveal);document.querySelector('.gd-map-view')?.scrollIntoView({block:'nearest'});}
- if(fromWallet&&tab==='shop'){const target=document.querySelector('#gd-tabs [data-id="shop"]');target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});}
+ if((fromWallet&&tab==='shop')||(fromReceipt&&a==='tab')){setShed(true);const target=document.querySelector('#gd-tabs [aria-pressed="true"]');target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});}
  if(a==='pick'||(a==='tab'&&id==='seeds'))window.KitchenGardenMap?.navigate('beds');
  if(a==='choose'){const view=document.querySelector('.gd-map-view');view?.focus({preventScroll:true});view?.scrollIntoView({block:'nearest'});}
 }

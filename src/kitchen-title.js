@@ -362,9 +362,6 @@ function garden({ x, y, s }, G) {
     fence += `<path d="M${fx} 42v${-h}" stroke="var(--bamboo-dry)" stroke-width="6.5" stroke-linecap="round"/><path d="M${fx + 2} 40v${-h + 4}" stroke="var(--key)" stroke-width="1.6" opacity=".55"/>`;
   }
   fence += `<path d="M-30 14Q190 6 410 14M-30 30Q190 22 410 30" stroke="var(--bamboo-dry)" stroke-width="4.5" fill="none"/><path d="M-30 12Q190 4 410 12" stroke="var(--key)" stroke-width="1.4" fill="none" opacity=".5"/><path d="M-60 50Q190 66 440 50" stroke="var(--shadow)" stroke-width="14" fill="none" opacity=".18" filter="url(#tt-b3)"/>`;
-  // 菜园的小木牌：记一笔总账
-  const label = G.showcase || G.empty ? '' : '一起做了 ' + G.total + ' 道';
-  if (label) fence += `<g class="tt-garden-sign"><path d="M-46 44V-6" stroke="#7a5232" stroke-width="5" stroke-linecap="round"/><rect x="-92" y="-40" width="92" height="38" rx="6" fill="#d9a868" stroke="#7a5232" stroke-width="3"/><text x="-46" y="-15" text-anchor="middle" font-size="${label.length > 7 ? 12.5 : 14}" font-weight="700" fill="#4a2c12" style="font-family:var(--serif,serif)">${esc(label)}</text></g>`;
   return { back: `<g transform="${T}"><path d="M-40 50Q180 70 420 52L470 30Q200 0 -60 20Z" fill="var(--shadow)" opacity=".22" filter="url(#tt-b8)"/>${soil}${weeds}</g>`, sway: `<g transform="${T}">${plants}${front}</g>`, fence: `<g transform="${T}">${fence}</g>` };
 }
 // 常做鸡蛋、鸡肉：篱笆边多几只鸡，低头啄米
@@ -511,7 +508,7 @@ const sign = `<div class="tt-sign"><div class="tt-sign-in">
  <p class="tt-ribbon"><span>和看山一起，做一桌好菜</span></p>
 </div></div>`;
 
-const phoneHome = matchMedia('(max-width:760px)');
+const phoneHome = matchMedia('(max-width:760px), (orientation:landscape) and (max-width:940px) and (max-height:530px)');
 
 const homeIcon = glyph => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>`;
 const bookIcon = homeIcon('<path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2zM5 17a2 2 0 0 1 2-2h12M9 7h6M9 10h4"/>');
@@ -608,7 +605,7 @@ function sceneHTML(o, L, mode, cls, painted = true) {
   </nav>
   <button type="button" class="tt-skip" data-tt="skip">点一下跳过</button>
   <button type="button" class="tt-kanshan-hit" data-tt="poke" aria-label="和看山打个招呼">${compact ? '<span class="tt-poke-label" aria-hidden="true">打个招呼</span>' : ''}</button>
-  ${hasGarden ? `<div class="tt-garden-hit" aria-label="我的菜园"><button type="button" class="tt-garden-tag" data-gd="go">进菜园 · 做过 ${G.total} 道</button>${[...G.back.map((p,i)=>({p,x:5+i*17,y:12})),...G.front.map((p,i)=>({p,x:4+i*12.8,y:61}))].filter(({p})=>p.count>0).map(({p,x,y})=>`<button type="button" class="tt-crop-button" style="left:${x}%;top:${y}%" data-story="crop" data-value="${esc(p.id)}" title="${esc(p.name)} · ${p.count} 次" aria-label="${esc(p.name)}，查看做过的菜"></button>`).join('')}</div>` : ''}
+  ${hasGarden ? `<div class="tt-garden-hit" aria-label="我的菜园"><button type="button" class="tt-garden-tag" data-gd="go">进菜园</button>${[...G.back.map((p,i)=>({p,x:5+i*17,y:12})),...G.front.map((p,i)=>({p,x:4+i*12.8,y:61}))].filter(({p})=>p.count>0).map(({p,x,y})=>`<button type="button" class="tt-crop-button" style="left:${x}%;top:${y}%" data-story="crop" data-value="${esc(p.id)}" title="${esc(p.name)} · ${p.count} 次" aria-label="${esc(p.name)}，查看做过的菜"></button>`).join('')}</div>` : ''}
   <div class="tt-corner">${compact ? '' : gardenButton}<button type="button" class="tt-chip" data-tt="sky" title="今日日期"><b>${today.getMonth()+1}月${today.getDate()}日</b><span class="tt-wx"></span></button>${compact ? phoneIndex : weatherSource + planDiary}</div>
  </div>
  <div class="tt-curtain" aria-hidden="true"></div>
@@ -659,10 +656,24 @@ function placeSun() {
 function placeHit() {
   const a = stage?.querySelector('.tt-actor-body'), hit = stage?.querySelector('.tt-kanshan-hit');
   if (!a || !hit) return;
-  const r = a.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  const actor = a.parentElement;
+  actor.style.removeProperty('translate');
+  const s = stage.getBoundingClientRect(), bodyRect = a.getBoundingClientRect();
+  const basketRect = actor.querySelector('.tt-basket').getBoundingClientRect();
+  const right = Math.max(bodyRect.right, basketRect.right);
+  const bottom = Math.max(bodyRect.bottom, basketRect.bottom);
+  let shift = 0;
+  for (const el of stage.querySelectorAll('.tt-menu,.tt-demo-route')) {
+    const box = el.getBoundingClientRect();
+    if (bodyRect.left < box.right && right > box.left) shift = Math.max(shift, bottom + 16 - box.top);
+  }
+  if (shift > 0) actor.style.translate = '0 -' + Math.ceil(shift) + 'px';
+  const r = a.getBoundingClientRect();
   Object.assign(hit.style, { left: R(r.left - s.left + r.width * .22) + 'px', top: R(r.top - s.top + r.height * .06) + 'px', width: R(r.width * .56) + 'px', height: R(r.height * .86) + 'px' });
   const say = stage.querySelector('.tt-say');
-  say.dataset.cx = R(r.left - s.left + r.width * .5); say.style.left = say.dataset.cx + 'px'; say.style.bottom = R(s.bottom - r.top - r.height * .04) + 'px';
+  say.dataset.cx = R(r.left - s.left + r.width * .5);
+  say.style.bottom = Math.ceil(s.bottom - r.top + 5) + 'px';
+  if (!say.hidden) placeSpeech(say);
   // 菜园热区：按世界坐标换到屏幕上
   const L = LAYOUTS[mode], gh = stage.querySelector('.tt-garden-hit'), h = stage.clientHeight, w = h * L.W / L.H, left = (stage.clientWidth - w) / 2, k = h / L.H, G0 = L.garden;
   if (gh) Object.assign(gh.style, { left: R(left + (G0.x - 20 * G0.s) * w / L.W) + 'px', top: R((G0.y - 150 * G0.s) * k) + 'px', width: R(420 * G0.s * w / L.W) + 'px', height: R(200 * G0.s * k) + 'px' });
@@ -777,12 +788,16 @@ const LINES = () => {
   return [first, window.KitchenCommunity?.hotLine(), K?.term?.(new Date()).line, K?.weatherLine?.(weatherNow), J?.gardenLine?.(), '番茄、鸡蛋、青菜，今天的篮子很新鲜。', opts.draft ? `「${opts.draft}」还在案板上，接着做？` : '点「开始做饭」，我们一起上案板。', '想被我点单？去「看山挑战」。', time === 'night' ? '萤火虫出来了，菜园里好安静。' : '菜园里的番茄红了。', '我会跟着你，一步一步做。'];
 };
 let lineIdx = 0;
-function say(text, ms = 2800) {
-  const el = stage.querySelector('.tt-say');
-  window.KitchenSound?.speak?.(text); el.textContent = text; el.hidden = false;
+function placeSpeech(el) {
   // 看山站在屏幕边上时，气泡往里挪，尾巴仍指着看山
   const cx = Number(el.dataset.cx) || el.offsetLeft, w = el.offsetWidth, vw = stage.clientWidth, x = Math.max(w / 2 + 8, Math.min(cx, vw - w / 2 - 8));
   el.style.left = R(x) + 'px'; el.style.setProperty('--tail', R(Math.max(18, Math.min(w - 18, cx - x + w / 2))) + 'px');
+}
+
+function say(text, ms = 2800) {
+  const el = stage.querySelector('.tt-say');
+  window.KitchenSound?.voice?.('normal'); el.textContent = text; el.hidden = false;
+  placeHit();
   el.classList.remove('is-in'); void el.offsetWidth; el.classList.add('is-in');
   clearTimeout(sayTimer); sayTimer = setTimeout(() => { el.hidden = true; delete stage.dataset.busy; frame('front'); }, ms);
 }
@@ -814,10 +829,14 @@ function run(short) {
     later(Math.max(T.menu + 600, T.enter + T.walk + (short ? 1100 : 1500)), () => settle());
   });
 }
+let homeObserver;
 function paint(cls, painted = true) {
   mode = modeNow();
   root.innerHTML = sceneHTML(opts, LAYOUTS[mode], mode, cls + (reduced.matches ? ' is-still' : ''), painted);
   stage = root.querySelector('.tt-stage');
+  homeObserver = new ResizeObserver(() => { if (phase === 'title') placeHit(); });
+  homeObserver.observe(stage);
+  homeObserver.observe(stage.querySelector('.tt-menu'));
   const scenery = stage.querySelector('.tt-landscape');
   const current = stage;
   scenery?.addEventListener('error', () => {
@@ -842,7 +861,7 @@ function start(o = {}) {
     if (!intro) settle(); else run(short);
   });
 }
-function stop() { timers.forEach(clearTimeout); timers = []; clearTimeout(idleTimer); clearInterval(walkTimer); clearTimeout(sayTimer); clearTimeout(blinkTimer); phase = 'off'; }
+function stop() { homeObserver?.disconnect(); timers.forEach(clearTimeout); timers = []; clearTimeout(idleTimer); clearInterval(walkTimer); clearTimeout(sayTimer); clearTimeout(blinkTimer); phase = 'off'; }
 function go(where) { stop(); onGo?.(where); }
 root.addEventListener('click', e => {
   if (e.target.closest('[data-kitchen-music],[data-kitchen-sound],.vol-menu')) return;
@@ -859,11 +878,15 @@ root.addEventListener('click', e => {
   else if (phase === 'title') go(k);
   else skip();
 });
+root.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const index = stage?.querySelector('.tt-home-index[open]');
+  if (!index) return;
+  index.open = false;
+  index.querySelector('summary').focus();
+  e.stopPropagation();
+});
 function key(e) {
-  if (phase === 'title' && e.key === 'Escape') {
-    const index = stage?.querySelector('.tt-home-index[open]');
-    if (index) { index.open = false; index.querySelector('summary').focus(); return true; }
-  }
   if ((phase === 'intro' || phase === 'loading') && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { e.preventDefault(); skip(); return true; }
   return false;
 }

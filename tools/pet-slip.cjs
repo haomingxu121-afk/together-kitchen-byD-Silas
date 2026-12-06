@@ -64,7 +64,7 @@ const {pathToFileURL}=require('node:url');
    const beef=page.locator('.purchase-item').filter({has:page.locator('strong',{hasText:'牛腩'})});
    assert.match(await beef.first().textContent(),/切块焯水/);
    await page.evaluate(()=>KitchenRoom.navigate('diy'));
-   assert(await page.locator('details.diy-dessert').count());assert(await page.locator('.diy-ticket.is-locked').count());
+   assert.equal(await page.locator('details.diy-dessert,[data-ks-order]').count(),0);assert(await page.locator('.diy-ticket.is-locked').count());
    await page.evaluate(()=>KitchenRoom.navigate('diary'));
    assert(await page.locator('[data-room=diary] .diary-empty').count());assert(await page.locator('.season-basket').count());
    assert.deepEqual(errors,[]);

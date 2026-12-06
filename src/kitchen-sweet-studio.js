@@ -356,7 +356,7 @@ function previewContents(s) {
       <p>${e(locked?(b.fridge?'正在冷藏定型…':'正在烘烤…'):R.summary(d))}</p>
       <div class="ks-actions">${makeButton}${button('preview','看配方','','secondary')}
         ${button('undo','撤销上一步','','text-btn',undoStack.length||locked?'':'disabled')}
-        ${s.edit?button('cancelEdit','放弃修改','','text-btn'):''}</div>`;
+        ${s.edit?button('cancelEdit','放弃修改','','text-btn'):''}</div>${!locked&&!s.edit&&s.tray.some(row=>row.dish.sweetId)?window.KitchenNext.to('pastry'):''}`;
 }
 function updateSelection(s) {
   const studio=document.querySelector('.ks-studio');
@@ -390,7 +390,7 @@ function page() {
   const disable=locked?'disabled':'';
   return `<section class="ks-studio">
     <header class="ks-head"><div><h1 tabindex="-1">甜品台</h1><p>选个底、调口感、加点缀，3 秒出一份饭后甜。</p></div>${host.switcher?.()||''}
-      <div class="ks-actions"><button type="button" data-do="focusAsk" class="secondary">问看山</button></div></header>${window.KitchenSweetPlay?.active()||''}${pickLine}
+      <div class="ks-actions"><button type="button" data-do="focusAsk" class="secondary">问看山</button></div></header>${pickLine}
     <div class="ks-bench"><div class="ks-controls">
       <fieldset ${disable}><legend>基础款</legend>${baseButtons}<p class="ks-mix">想自己拌水果酸奶杯？<button type="button" class="text-btn" data-do="vessel" data-val="mix">去冷拌台自由搭配 →</button></p></fieldset>
       <fieldset class="ks-settings" ${disable}><legend>调口感</legend>

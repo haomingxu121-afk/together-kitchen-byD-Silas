@@ -120,5 +120,46 @@
 .tt-stage:has(.tt-say:not([hidden])) .tt-poke-label { visibility: hidden; }
 @media (max-height: 530px) and (orientation: landscape) {
   .tt-stage[data-home-layout="compact"] .tt-menu:has([data-tt]) { width: min(48vw, 335px); left: auto; right: var(--home-gutter); translate: none; }
-  .tt-stage[data-home-layout="compact"] .tt-film-title { top: calc(var(--home-top) + 51px); }
+  .tt-stage.tt-painted[data-home-layout="compact"] .tt-film-title { top: calc(var(--home-top) + 49px); padding: 6px 12px; }
+  .tt-stage.tt-painted[data-home-layout="compact"] .tt-film-title h1 { font-size: 32px; }
+  .tt-stage.tt-painted[data-home-layout="compact"] .tt-film-title p { margin-top: 3px; }
+}
+
+/* Match the garden heading to the room surface in both OS colour schemes. */
+html.ga-theme #studio #garden-root .gd-heading h1 {color:var(--gd-text);}
+html.ga-theme #studio #garden-root .gds-shop-link {
+  color:#fff9e9;background:#365b43;border:1px solid #698168;
+}
+@media (prefers-color-scheme:dark) {
+  html.ga-theme #studio #main-content[data-room="garden"] {background:#203128;color:#f2efde;}
+  html.ga-theme #studio #garden-root .gds-shop-link {background:#e4eacc;color:#264330;}
+}
+@media (max-width:760px), (max-width:1000px) and (max-height:500px) and (orientation:landscape) {
+  html.ga-theme #studio:has(#garden-root) nav.mast-side {grid-template-columns:repeat(2,minmax(0,1fr));}
+  html.ga-theme #studio #garden-root .gd-workspace {gap:0;}
+  html.ga-theme #garden-root .gd-workspace > .gd-shed-toggle {
+    position:static;display:flex;flex-flow:column;align-items:center;justify-content:center;
+    gap:5px;min-height:46px;width:100%;margin:8px 0 0;padding:6px 12px;
+    background:var(--gd-paper);color:var(--gd-text);border:1px solid var(--gd-border);
+    border-radius:13px;box-shadow:none;touch-action:none;user-select:none;
+  }
+  html.ga-theme #garden-root .gd-shed-toggle::before {
+    content:"";width:32px;height:4px;border-radius:6px;background:var(--gd-soft);opacity:.8;
+  }
+  html.ga-theme #garden-root .gd-shed-toggle[aria-expanded="true"] {
+    border-radius:13px 13px 0 0;border-bottom:0;
+  }
+  html.ga-theme #studio #garden-root .gd-shed[data-open] {
+    position:static;z-index:auto;width:100%;max-height:none;overflow:visible;overscroll-behavior:auto;
+    visibility:visible;transform:none;transition:none;border-radius:0 0 13px 13px;box-shadow:none;
+  }
+  html.ga-theme #studio #garden-root .gd-shed[data-open="false"] {display:none;}
+}
+.tt-stage.tt-painted[data-home-layout="compact"][data-mode="tall"] .tt-film-title {
+  top:calc(var(--home-top) + 58px);
+}
+@media (max-height:620px) and (orientation:portrait) {
+  .tt-stage.tt-painted[data-home-layout="compact"][data-mode="tall"] .tt-film-title {padding:6px 12px;}
+  .tt-stage.tt-painted[data-home-layout="compact"] .tt-film-title h1 {font-size:32px;}
+  .tt-stage.tt-painted[data-home-layout="compact"] .tt-film-title p {margin-top:3px;}
 }

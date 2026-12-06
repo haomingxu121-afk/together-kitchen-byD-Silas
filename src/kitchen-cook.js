@@ -128,6 +128,9 @@ function openMeal(dishes,key,serveAt,onServed,saved,saveProgress,showList){
   const step=r.plan.steps[r.index];
   const minutes=step?minutesOf(step):0;
   r.stepEnd=minutes?Date.now()+minutes*60000:0;r.timerAnnounced=false;
+  if(minutes && /慢炖|焖煮|小火.{0,7}[煮炖焖]|炖至/.test(step.title+' '+step.text) && caution(r,step).includes('mc-wait')){
+   window.KitchenSound?.play('soup-simmer');
+  }
  }
  function caution(r,step){
   const words=[step.title,String(step.text||'').split('〔')[0]].join(' ');

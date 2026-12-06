@@ -198,7 +198,7 @@ function page() {
      <div class="jr-body"><div class="jr-text">${d.text.map(p => `<p>${esc(p)}</p>`).join('')}<p class="jr-sign">—— 看山</p></div><button type="button" class="jr-doodle jr-stack" data-jr-day="${esc(d.key)}" data-n="${Math.min(3,d.rows.length)}" aria-label="看这一天做的 ${d.rows.length} 道菜">${d.rows.slice(0,3).map(r=>`<span>${art(r)}</span>`).join('')}${d.rows.length>1?`<b>${d.rows.length} 道 · 点开看</b>`:''}</button></div>
      <div class="jr-stamps">${[...new Set(d.rows.flatMap(r=>[...(r.plots||[]).map(i=>'<span class="diary-stamp" data-kind="garden">菜园第 '+Number(i)+' 畦</span>'),...(r.url?['<span class="diary-stamp" data-kind="zhihu">'+(r.recipe?.origin&&!r.recipe.school&&!Object.keys(r.recipe.swaps||{}).length?'知乎原方':'知乎来源')+'</span>']:[]),...(r.recipe?.challenge?['<span class="diary-stamp" data-kind="challenge">挑战转真做</span>']:[]),...(r.tasteNote?['<span class="diary-stamp" data-kind="taste">'+esc(r.tasteNote)+'</span>']:[])]))].join('')}</div><ul class="jr-dishes">${dishes}</ul><div class="jr-acts"><button type="button" class="text-btn" data-do="zhihuDiary" data-val="${esc(d.key)}">分享这页到知乎</button></div></article>`;
   }).join('');
-  return head + board + `<section class="jr-book" aria-label="日记">${entries}</section>`;
+  return head + board + `<section class="jr-book" aria-label="日记">${entries}</section>`+window.KitchenNext.to('diary');
 }
 function day(k) { return days().find(d => d.key === k) || null; }
 

@@ -1,6 +1,6 @@
 /* The three meal steps and the destinations share one persistent header. */
-#studio .mast .mast-chat,
-#studio .mast .mast-menu > summary {
+html.ga-theme #studio .mast .mast-chat,
+html.ga-theme #studio .mast .mast-menu > summary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -40,6 +40,24 @@
 #studio .mast .mast-compact-links {display: none;}
 #studio .mast :is(button,summary):focus-visible {outline: 2px solid #d59a27; outline-offset: -2px;}
 #pet-chat .pet-quick[hidden] {display:none !important;}
+#studio .mast .side-tab svg { display:block; flex:none; }
+html.ga-theme #studio .mast-menu-list :is(.vol-menu,.mast-settings) {
+  position:relative; margin:0; width:100%; border:0; box-shadow:none;
+}
+html.ga-theme #studio .mast-menu-list :is(.vol-menu,.mast-settings) > summary {
+  display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:6px 12px;
+  border:0; border-radius:8px; background:transparent; color:#294f3b; box-shadow:none; list-style:none;
+  font:650 15px/1.3 var(--sans,sans-serif); cursor:pointer;
+}
+html.ga-theme #studio .mast-menu-list .vol-menu > summary::before {content:attr(aria-label); order:1;}
+html.ga-theme #studio .mast-menu-list .vol-menu > summary::after {order:2;}
+html.ga-theme #studio .mast-menu-list :is(.vol-menu,.mast-settings) > summary svg {width:17px; height:17px;}
+html.ga-theme #studio .mast-menu-list :is(.vol-menu,.mast-settings) > summary::after {
+  content:''; position:static; width:7px; height:7px; margin:0 0 3px auto;
+  border:solid #61765f; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+}
+html.ga-theme #studio .mast-menu-list details[open] > summary::after {transform:rotate(225deg);}
+html.ga-theme #studio .mast-menu-list .vol-pop {position:static; width:100%; min-width:0; max-width:100%; margin:0; box-shadow:none;}
 @media (min-width: 761px) {
   html.ga-theme #studio .mast .mast-in {gap: clamp(4px,1vw,15px); flex-wrap: nowrap;}
   html.ga-theme #studio .mast nav.mast-side { flex: 0 0 auto; flex-wrap: nowrap; margin: 0; gap: 4px; }

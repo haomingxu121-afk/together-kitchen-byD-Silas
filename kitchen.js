@@ -7,13 +7,13 @@
   const last = new Map();
   const writers = new Set();
   const chopSamples = ['chop', 'chop-2', 'chop-3'];
-  const cooldowns = {click:26, paper:55, chop:65, stir:900, 'dry-stir':900, knead:450, pick:65, unpick:65, thunder:220, speech:650, alarm:500};
+  const cooldowns = {'pet-cat':0,'pet-dog':50,click:26, paper:55, chop:65, stir:900, 'dry-stir':900, knead:450, pick:65, unpick:65, thunder:220, speech:180, alarm:500};
   const priorities = {click:0, paper:0, thinking:0, thunder:1, speech:2, serve:2, stars:2, alarm:3};
   // v31：42 个音效按三档归一：界面类 -28 dBFS、烹饪类 -24、奖励和提醒类 -20（闹钟 -21）。数值由均方根实测换算。
   const GAIN = {"alarm": 0.5, "answer": 0.5, "blend": 1.14, "chew": 1.45, "chop-2": 0.99, "chop-3": 1.0, "chop": 0.98, "chopsticks": 1.03, "click": 0.65, "diary-page": 0.83, "dry-stir": 0.95, "gulp": 0.61, "knead": 1.89, "lose": 1.28, "oven-in": 1.43, "oven-ready": 1.5, "paper": 2.38, "paste": 0.88, "pen": 2.02, "pick": 1.46, "pieces": 0.89, "pour": 0.68, "powder": 0.92, "resolve-fail": 1.75, "resolve-ok": 2.26, "serve": 1.19, "simmer": 0.75, "sip": 1.11, "sizzle": 2.63, "spicy": 2.25, "sprinkle": 1.95, "sprout": 0.75, "stamp": 0.67, "stars-1": 1.31, "stars-2": 1.19, "stars-3": 1.15, "stir": 0.96, "thunder": 0.58};
-  let volume = {sfx:1, voice:1};
+  let volume = {sfx:1, voice:.25};
   document.addEventListener('kitchen-volume', e => { volume = {...volume, ...e.detail}; });
-  let lastSpeech = -Infinity;
+  let catIndex = 0;
   let context, output, writerTimer, writerGeneration = 0;
   let enabled = true, revision = 0, chopIndex = 0;
   try { enabled = localStorage.getItem(preference) !== '0'; } catch {}
@@ -33,11 +33,22 @@
     } catch {}
   }
 
+  async function readSample(name) {
+    const file = window.KitchenAudioFiles?.[name];
+    const embedded = file?.startsWith('data:') ? file.slice(file.indexOf(',')+1) : window.KitchenAudioBank?.[name];
+    if (embedded) {
+      const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(embedded) : Uint8Array.from(atob(embedded), c => c.charCodeAt(0));
+      return context.decodeAudioData(bytes.buffer);
+    }
+    if (!file && window.KitchenAudioBank) throw Error('Missing sound '+name);
+    const response = await fetch(file || 'assets/sounds/'+encodeURIComponent(name)+'.mp3');
+    if (!response.ok) throw Error('Missing sound '+name);
+    return context.decodeAudioData(await response.arrayBuffer());
+  }
+
   function decode(name) {
     if (!buffers.has(name)) {
-      const decoded = fetch('assets/sounds/'+encodeURIComponent(name)+'.mp3')
-        .then(r=>{if(!r.ok)throw Error('缺少音效 '+name);return r.arrayBuffer()})
-        .then(bytes=>context.decodeAudioData(bytes)).catch(error => { buffers.delete(name); throw error; });
+      const decoded = readSample(name).catch(error => { buffers.delete(name); throw error; });
       buffers.set(name, decoded);
     }
     return buffers.get(name);
@@ -48,10 +59,12 @@
     try { voice.source.stop(); } catch {}
   }
 
-  // Each action occupies one voice, including the three-note prize and multi-syllable speech.
+  // A complete cue counts as one voice, including a two-note reaction.
   function start(name, buffer, rate = 1, level = 1) {
     const priority = priorities[name] ?? 1;
-    if (name === 'speech' && [...voices].some(v => v.name === 'speech')) return;
+    if (['challenge-result','dish-sizzle','soup-simmer','drink-cold','drink-warm'].includes(name)) {
+      for (const voice of voices) if (voice.name === name) stop(voice);
+    }
     if (voices.size >= POLYPHONY) {
       let victim;
       for (const voice of voices) {
@@ -66,11 +79,16 @@
     source.buffer = buffer;
     source.playbackRate.value = rate;
     gain.gain.value = level * mix;
-    source.connect(gain); gain.connect(output);
+    const filter = name==='speech' ? context.createBiquadFilter() : null;
+    if (filter) {
+      filter.type='highpass'; filter.frequency.value=260; filter.Q.value=.55;
+      source.connect(filter); filter.connect(gain);
+    } else source.connect(gain);
+    gain.connect(output);
     const voice = {source, priority, name};
     voices.add(voice);
     source.onended = () => {
-      voices.delete(voice); source.disconnect(); gain.disconnect();
+      voices.delete(voice); source.disconnect(); filter?.disconnect(); gain.disconnect();
     };
     source.start();
     document.dispatchEvent(new CustomEvent('kitchen-sfx-active', {
@@ -94,7 +112,17 @@
     } catch {}
   }
 
+  const recordings = {
+    'dish-sizzle':['sfx-dish-sizzle',.38], 'soup-simmer':['sfx-soup-simmer',.38],
+    'drink-cold':['sfx-drink-pour',.38], 'drink-warm':['sfx-drink-warm',.38],
+    'challenge-result':['challenge-result',.7], 'pet-dog':['pet-dog',.72]
+  };
   function play(name, options = {}) {
+    if (name==='pet-cat') return render(name, async () => [await decode('pet-cat-'+(catIndex++%2+1)), 1, .72]);
+    if (Object.hasOwn(recordings,name)) {
+      const [file,gain] = recordings[name];
+      return render(name, async () => [await decode(file),1,gain]);
+    }
     return render(name, async () => {
       let sample = name, rate = 1, level = 1;
       switch (name) {
@@ -132,18 +160,33 @@
     }
   }
 
-  function speak(text, {mood, chatter=false, force=false} = {}) {
-    const line = String(text || '').trim();
-    if (!line || !enabled || document.hidden || chatter || volume.voice <= 0) return;
-    const now = performance.now();
-    if (!force && now - lastSpeech < 4000) return;
-    lastSpeech = now;
-    let voice = 'nod';
-    if (mood === 'wonder' || /[?？]|要不要|哪个好|尝哪个/.test(line)) voice = 'wonder';
-    else if (mood === 'yum' || /好吃|好香|满足|甜丝丝|好喝|再来一口/.test(line)) voice = 'yum';
-    else if (/开饭|早呀|你好|欢迎|来啦|来喽/.test(line)) voice = 'hello';
-    const rate = .98 + (line.length % 5) * .01;
-    return render('speech', async () => [await decode('voice-'+voice), rate, .66]);
+  const scales = {normal:[587],happy:[523,784],sad:[659,523]};
+  const timbres = new Map();
+  function kalimba(mood) {
+    if (timbres.has(mood)) return timbres.get(mood);
+    const notes=scales[mood], spacing=.125, decay=.195, attack=.005;
+    const sr=context.sampleRate, buffer=context.createBuffer(1,Math.ceil((decay+spacing*(notes.length-1))*sr),sr);
+    const samples=buffer.getChannelData(0);
+    notes.forEach((hz,n)=>{
+      const offset=Math.round(n*spacing*sr);
+      for (let k=0;k<Math.floor(decay*sr);k++){
+        const t=k/sr, phase=2*Math.PI*hz*t;
+        const envelope=t<attack?t/attack:Math.exp(-7*(t-attack)/(decay-attack));
+        samples[offset+k]+=.64*envelope*(Math.sin(phase)+.16*Math.exp(-16*t)*Math.sin(2*phase));
+      }
+    });
+    timbres.set(mood,buffer);return buffer;
+  }
+  function voice(mood='normal') {
+    if (!Object.hasOwn(scales,mood)) mood='normal';
+    if (volume.voice<=0) return;
+    return render('speech',async ()=>{
+      const name='kanshan-'+mood;
+      if(window.KitchenAudioFiles?.[name]) {
+        try { return [await decode(name),1,.8]; } catch {}
+      }
+      return [kalimba(mood),1,.95];
+    });
   }
 
   const speaker = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/>';
@@ -172,7 +215,7 @@
   document.addEventListener('click', e => { if (e.target.closest?.('[data-kitchen-sound]')) toggle(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) quiet(); });
   window.addEventListener('pagehide',quiet);
-  window.KitchenSound = {play,button,thinking,speak,setEnabled,enabled:()=>enabled};
+  window.KitchenSound = {play,button,thinking,voice,setEnabled,enabled:()=>enabled};
 })();
 
 ;
@@ -217,23 +260,25 @@
 ;
 (() => {
   'use strict';
-  const bright = new Set(['board', 'challenge']);
-  const duckers = new Set(['speech', 'serve', 'stars', 'alarm']);
   const key = 'together-kitchen.music.enabled';
-  const volKey = 'together-kitchen.volume.v1';
+  const volKey = 'together-kitchen.volume.v2';
   const masterKey = 'together-kitchen.volume-master.v1';
   const dir = 'assets/soundscape/';
-  const BED = .2;
-  const layers = new Map(), buffers = new Map();
-  let enabled = true, scene = 'home', season, activated = false;
-  let ctx, master, bed, ambience, ambientVoice, epoch, fileBank, retryAt = 0;
-  let duckUntil = 0, duckTimer, ambientRevision = 0, suspending, sceneLoading = null;
-  let volume = {music: 1, sfx: 1, voice: 1};
+  const buffers = new Map();
+  let enabled = true, activated = false;
+  let ctx, master, bed, ambience, ambientVoice, season, media, track, clock;
+  let duckUntil = 0, duckTimer, ambientRevision = 0;
+  let volume = {music:.30,sfx:1,voice:.25};
   try {
     const oldMusic = localStorage.getItem(key);
     const oldSound = localStorage.getItem('together-kitchen.sound.enabled');
     const oldMaster = localStorage.getItem(masterKey);
-    const saved = JSON.parse(localStorage.getItem(volKey) || 'null');
+    let saved = JSON.parse(localStorage.getItem(volKey) || 'null');
+    if (!saved) {
+      const legacy=JSON.parse(localStorage.getItem('together-kitchen.volume.v1') || 'null');
+      // The previous release wrote all three sliders at 100% on first launch.
+      if (legacy && !Object.keys(volume).every(k=>legacy[k]===1)) saved=legacy;
+    }
     if (saved && typeof saved === 'object') {
       for (const k of Object.keys(volume)) if (Number.isFinite(saved[k])) volume[k] = Math.max(0, Math.min(1, saved[k]));
     }
@@ -243,8 +288,8 @@
       const hadSound = oldSound !== '0';
       enabled = hadMusic || hadSound;
       if (enabled) {
-        volume.music = hadMusic ? 1 : 0;
-        volume.sfx = volume.voice = hadSound ? 1 : 0;
+        if (!hadMusic) volume.music=0;
+        if (!hadSound) volume.sfx=volume.voice=0;
       }
     }
     localStorage.setItem(masterKey, enabled ? '1' : '0');
@@ -252,9 +297,14 @@
   } catch {}
   window.KitchenSound?.setEnabled?.(enabled, false);
 
-  async function readAudio(name){
+  async function readAudio(name) {
+    const embedded=window.KitchenScoreFiles?.[name];
+    if (embedded) {
+      const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(embedded):Uint8Array.from(atob(embedded),c=>c.charCodeAt(0));
+      return ctx.decodeAudioData(bytes.buffer);
+    }
     const response=await fetch(dir+encodeURIComponent(name)+'.mp3');
-    if(!response.ok)throw Error('缺少音乐 '+name);
+    if (!response.ok) throw Error('Missing ambience '+name);
     return ctx.decodeAudioData(await response.arrayBuffer());
   }
   function buffer(name) {
@@ -267,72 +317,19 @@
     source.start(when, offset % audio.duration);
     return source;
   }
-  // 一首场景曲：增益 → （案板、挑战）高架滤波 → bed
-  async function startLayer(name) {
-    if (layers.has(name)) return layers.get(name);
-    const audio = await buffer(name);
-    if (layers.has(name)) return layers.get(name);
-    if (name !== scene || !enabled || document.hidden) { if (name !== scene) buffers.delete(name); return null; }
-    const now = ctx.currentTime;
-    if (epoch === undefined) epoch = now + .04;
-    const gain = ctx.createGain(); gain.gain.setValueAtTime(0, now);
-    let tail = gain;
-    if (bright.has(name)) {
-      const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 2200; shelf.gain.value = -6;
-      gain.connect(shelf); tail = shelf;
-    }
-    tail.connect(bed);
-    const when = Math.max(now, epoch);
-    const source = loop(audio, gain, when, Math.max(0, when - epoch));
-    const layer = {name, gain, tail, source};
-    layers.set(name, layer);
-    return layer;
-  }
-  function fade(layer, target, seconds = .7) {
-    const now = ctx.currentTime, param = layer.gain.gain;
-    param.cancelScheduledValues(now); param.setValueAtTime(param.value, now); param.linearRampToValueAtTime(target, now + seconds);
-  }
-  function dropLayer(layer) {
-    fade(layer, 0);
-    const stopAt = ctx.currentTime + .75;
-    try { layer.source.stop(stopAt); } catch {}
-    layer.source.onended = () => {
-      try { layer.source.disconnect(); layer.gain.disconnect(); if (layer.tail !== layer.gain) layer.tail.disconnect(); } catch {}
-      // 只留当前这一首的解码结果
-      if (layer.name !== scene) buffers.delete(layer.name);
-    };
-    layers.delete(layer.name);
-  }
-  async function changeScene(next) {
-    scene = next;
-    if (!ctx || !enabled || document.hidden) return;
-    if (sceneLoading === next) return;
-    sceneLoading = next;
-    try {
-      const layer = await startLayer(next);
-      if (!layer || scene !== next) return;
-      for (const previous of [...layers.values()]) if (previous !== layer) dropLayer(previous);
-      fade(layer, 1);
-      loadAmbience();
-    } catch {
-      retryAt = performance.now() + 1500;
-    } finally {
-      if (sceneLoading === next) sceneLoading = null;
-    }
-  }
   async function loadAmbience() {
-    if (epoch === undefined || !enabled || document.hidden) return;
+    if (!ctx || !enabled || !volume.music || document.hidden) return;
     const selected = window.KitchenSeasons?.term()?.season || 'winter';
     if (selected === season) return;
     season = selected;
     const revision = ++ambientRevision;
     try {
       const audio = await buffer(selected);
-      if (revision !== ambientRevision) return;
+      if (revision !== ambientRevision || !enabled || document.hidden) { if(revision===ambientRevision)season=null; return; }
       const now = ctx.currentTime;
       const gain = ctx.createGain(); gain.connect(ambience);
       gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(1, now + .7);
-      const source = loop(audio, gain, now, Math.max(0, now - epoch));
+      const source = loop(audio, gain, now, 0);
       if (ambientVoice) {
         const prev = ambientVoice;
         prev.gain.gain.setTargetAtTime(0, now, .12);
@@ -342,49 +339,63 @@
       ambientVoice = {source, gain};
     } catch { if (revision === ambientRevision) season = null; }
   }
-  function sceneFor(view) {
-    if (view === 'diy') return 'challenge';
-    if (['table','gift','diary'].includes(view)) return 'table';
-    if (['opening','kitchen','room'].includes(view)) return 'home';
-    return 'board';
+  function selectTrack() {
+    const time=window.KitchenTitle.timeOfDay();
+    return window.KitchenAudioFiles.bgm?'bgm':['dusk','night'].includes(time)?'bgm-night':'bgm-day';
   }
-  function setView(view) { const next = sceneFor(view); if (next !== scene || !layers.has(next)) changeScene(next); loadAmbience(); }
-  const bedLevel = () => BED * volume.music;
-  function duck(ms, name) {
-    if (!ctx || !enabled || !Number.isFinite(ms) || document.hidden || !duckers.has(name)) return;
-    duckUntil = Math.max(duckUntil, performance.now() + ms);
+  function bedLevel() {
+    // Loudness matching across the two supplied masters, leaving space for utensils and voices.
+    return volume.music*(track==='bgm-night'?.26:.38);
+  }
+  function refreshBed() {
+    if (bed) bed.gain.setTargetAtTime(bedLevel()*(performance.now()<duckUntil?.50:1),ctx.currentTime,.04);
+  }
+  function setView() {
+    if (!ctx || !enabled || document.hidden || !activated) return;
+    const next=selectTrack();
+    if (next!==track) {
+      track=next;
+      media.src=window.KitchenAudioFiles[next]; refreshBed();
+    }
+    if (volume.music) {
+      if (media.paused) media.play().catch(()=>{});
+      loadAmbience();
+    } else media.pause();
+  }
+  function duck(ms) {
+    if (!ctx || !enabled || !Number.isFinite(ms) || document.hidden) return;
+    duckUntil=Math.max(duckUntil,performance.now()+ms+40);
     clearTimeout(duckTimer);
-    bed.gain.setTargetAtTime(bedLevel() * Math.pow(10, -3/20), ctx.currentTime, .02); // 约 60 毫秒压下
-    duckTimer = setTimeout(release, Math.max(0, duckUntil - performance.now()));
+    bed.gain.setTargetAtTime(bedLevel()*.50,ctx.currentTime,.025);
+    duckTimer=setTimeout(release,Math.max(0,duckUntil-performance.now()));
   }
   function release() {
-    clearTimeout(duckTimer); duckUntil = 0;
-    if (bed) bed.gain.setTargetAtTime(bedLevel(), ctx.currentTime, .13); // 约 400 毫秒回来
+    clearTimeout(duckTimer);duckUntil=0;
+    if (bed) bed.gain.setTargetAtTime(bedLevel(),ctx.currentTime,.13);
   }
   function wake() {
     if (!enabled || !activated || document.hidden) return;
     try {
       if (!ctx) {
-        const Audio = window.AudioContext || window.webkitAudioContext;
-        if (!Audio) return;
-        ctx = new Audio();
-        master = ctx.createGain(); master.connect(ctx.destination);
-        bed = ctx.createGain(); bed.gain.value = bedLevel(); bed.connect(master);
-        ambience = ctx.createGain(); ambience.gain.value = .13 * volume.music; ambience.connect(master);
+        const AudioCtx=window.AudioContext||window.webkitAudioContext;if (!AudioCtx) return;
+        ctx=new AudioCtx();
+        master=ctx.createGain(); master.connect(ctx.destination);
+        bed=ctx.createGain(); bed.gain.value=bedLevel(); bed.connect(master);
+        ambience=ctx.createGain(); ambience.gain.value=.13*volume.music; ambience.connect(master);
+        media=new Audio();media.loop=true;media.preload='none';media.setAttribute('playsinline','');
+        ctx.createMediaElementSource(media).connect(bed);
       }
-      master.gain.value = 1;
-      if (ctx.state !== 'running' || suspending) ctx.resume().catch(() => {});
-      if (performance.now() < retryAt) return;
-      if (layers.has(scene)) { loadAmbience(); return; }
-      changeScene(scene);
+      master.gain.value=1;
+      if (ctx.state!=='running') ctx.resume().catch(()=>{});
+      setView();
+      if (!clock) clock=setInterval(setView,30000);
     } catch {}
   }
   function pause() {
-    if (!ctx) return;
-    master.gain.value = 0; release();
-    const pending = ctx.suspend();
-    suspending = pending;
-    pending.catch(() => {}).finally(() => { if (suspending === pending) suspending = null; });
+    clearInterval(clock);clock=null;
+    if(!ctx)return;
+    media.pause();master.gain.value=0;release();
+    ctx.suspend().catch(()=>{});
   }
   function gesture(e) {
     if (!e.isTrusted) return;
@@ -396,7 +407,7 @@
     volume[kind] = Math.max(0, Math.min(1, Number(value) || 0));
     try { localStorage.setItem(volKey, JSON.stringify(volume)); } catch {}
     document.querySelectorAll('input[data-volume="'+kind+'"]').forEach(input => {input.value = Math.round(volume[kind] * 100);});
-    if (kind === 'music' && ctx) { bed.gain.setTargetAtTime(bedLevel(), ctx.currentTime, .05); ambience.gain.setTargetAtTime(.13 * volume.music, ctx.currentTime, .05); }
+    if (kind === 'music' && ctx) { refreshBed(); ambience.gain.setTargetAtTime(.13*volume.music,ctx.currentTime,.05); setView(); }
     document.dispatchEvent(new CustomEvent('kitchen-volume', {detail: {...volume}}));
   }
   function glyph() {
@@ -427,7 +438,7 @@
     if (!e.target.closest?.('.vol-menu')) document.querySelectorAll('.vol-menu[open]').forEach(m => m.open = false);
     if (e.isTrusted && !activated && !e.target.closest?.('.vol-menu')) gesture(e);
   });
-  document.addEventListener('kitchen-sfx-active', e => duck(e.detail?.durationMs, e.detail?.name));
+  document.addEventListener('kitchen-sfx-active', e => duck(e.detail?.durationMs));
   document.addEventListener('kitchen-sfx-stopall', release);
   document.addEventListener('visibilitychange', () => document.hidden ? pause() : wake());
   window.addEventListener('pagehide', pause);
@@ -899,6 +910,28 @@ window.KitchenAssets = {
   const dish={vessel,items,...(special?{milkCustard:true}:{}),flavor:vessel!=='cup'&&option?option:''};
   return {key,image,dish};
  }).filter(Boolean);
+})();
+
+;
+(() => {
+'use strict';
+// These cards stay with the completed task, so going back or undoing it restores the same screen.
+const destinations = {
+  ready: ['备菜台收好了。咱们去看看还缺什么，再排一下下锅顺序。','看本餐计划','plan'],
+  pastry: ['饭后甜点备好了，去本餐计划把这一桌排齐吧。','看本餐计划','plan'],
+  served: ['吃饱啦！换我出一道怪单子，你来接招？','去看山挑战','diy'],
+  cooked: ['这桌已经做好了。去餐桌看看，我们把菜都摆齐了。','去看这桌菜','table'],
+  challenge: ['这盘尝完啦，陪我去院子里看看今天的菜吧。','去菜园走走','garden'],
+  diary: ['这顿饭我记下了。下顿想吃什么？去看看院子里长了什么吧。','去看菜园','garden']
+};
+function card(message, action) {
+  return '<aside class="next-stop" aria-label="看山的下一站建议"><img src="assets/chef-face.webp" alt="看山" width="36" height="36"><p>'+message+'</p>'+action+'</aside>';
+}
+function to(key) {
+  const [message, label, room] = destinations[key];
+  return card(message, '<button type="button" class="next-action" data-do="nav" data-val="'+room+'">'+label+' <span aria-hidden="true">→</span></button>');
+}
+window.KitchenNext = {card, to};
 })();
 
 ;
@@ -4660,10 +4693,11 @@ const baseMarkup = window.dishArtMarkup;
 const KV = window.KitchenVessel;
 let n = 0;
 
-function potMarkup(dish, opts) {
- const plateSvg = baseMarkup(dish, opts);
+function potMarkup(dish, opts, reg) {
+ // Render only the food here. Both the board and the SVG exporter use this compositor.
+ const food = baseMarkup({...dish, vessel:'pot'}, {...opts, foodOnly:true, foodVessel:'pot'});
  const key = 'pot' + (++n);
- const stew=!!window.KitchenStew?.(dish);
+ const stew=dish.technique==='braise'||!!window.KitchenStew?.(dish);
  const red=stew&&(dish.origin?.flavor==='红烧'||['braise','redbraise','soy'].includes(dish.flavor)||/红烧/.test(dish.name||''));
  const broth = red?'#884321':stew?'#ae7946':KV.brothColor(dish);
  const potBack =
@@ -4689,7 +4723,6 @@ function potMarkup(dish, opts) {
   '<g class="art-steam" fill="none" stroke="#fffdf5" stroke-width="7" stroke-linecap="round" opacity=".55">' +
   '<path d="M250 120c-14-20 14-32 0-54"/><path d="M322 108c-14-22 14-34 0-58"/><path d="M394 120c-14-20 14-32 0-54"/></g>';
  // 食材只出现在汤面以内，并比盘子里的小一圈；锅的前半圈口沿最后盖上去，看起来才是“在锅里”。
- const reg = window.KitchenAssets?.vessel('pot');
  const surf = Object.assign({cx: 320, cy: 226, rx: 224, ry: 117}, reg?.surface || {});
  const clip = '<defs><clipPath id="' + key + 'in"><ellipse cx="' + surf.cx + '" cy="' + surf.cy + '" rx="' + (surf.rx + 2) + '" ry="' + (surf.ry + 2) + '"/></clipPath></defs>';
  const glints = [[-.65,-.24,4],[-.51,.27,3],[-.66,.31,2],[.46,-.42,4],[.59,-.1,2],[.6,.29,4],[.35,.57,2],[-.18,.6,3],[.02,-.67,3]]
@@ -4703,11 +4736,11 @@ function potMarkup(dish, opts) {
   ? '<ellipse cx="' + surf.cx + '" cy="' + surf.cy + '" rx="' + surf.rx + '" ry="' + surf.ry + '" fill="' + broth + '" opacity=".15"/><image href="' + reg.front + '" width="640" height="440" preserveAspectRatio="none"/>' +
     '<g class="art-steam" fill="none" stroke="#fffdf5" stroke-width="7" stroke-linecap="round" opacity=".55"><path d="M250 120c-14-20 14-32 0-54"/><path d="M322 108c-14-22 14-34 0-58"/><path d="M394 120c-14-20 14-32 0-54"/></g>'
   : potFront + potLip(key);
- return plateSvg
-  .replace(/<image href="assets\/diy-art-plate\.webp"[^>]*\/>/, clip + back + '<g clip-path="url(#' + key + 'in)"><g transform="translate(' + surf.cx + ' ' + (surf.cy + 6) + ') scale(.84) translate(-320 -232)">')
-  .replace(/<\/svg>$/, '</g></g>' + rimFront + '</svg>')
-  .replace(/aria-label="[^"]*"/, 'aria-label="' + (dish.items || []).map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + (stew?'炖成的一锅炖菜':'炖成的一锅汤')+'"')
-  .replace(/<title>[^<]*<\/title>/, stew?'<title>一锅炖菜</title>':'<title>一锅汤</title>');
+ const label = (dish.items || []).map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + (stew?'炖成的一锅炖菜':'煮成的一锅汤');
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" style="display:block;width:100%;height:auto" class="dish-illustration'+(opts.compact?' is-compact':'')+'" data-vessel-art="pot" role="img" aria-label="'+esc(label)+'"><title>'+esc(label)+'</title>'+
+  clip+'<g data-vessel-layer="back">'+back+'</g>'+
+  '<g data-vessel-layer="food" clip-path="url(#'+key+'in)"><g transform="translate('+surf.cx+' '+(surf.cy+6)+') scale(.84) translate(-320 -232)">'+food+'</g></g>'+
+  '<g data-vessel-layer="front">'+rimFront+'</g></svg>';
 }
 
 // 砂锅前半圈口沿：盖在食材上面，挡住贴近锅边的那一截。
@@ -4846,6 +4879,11 @@ function withDip(plate,dish,opts){
  return '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" class="dish-illustration" style="display:block;width:100%;height:auto" role="img" aria-label="成品和随菜蘸碟"><g transform="translate(0 40) scale(.77)">'+plate+'</g><g transform="translate(497 238) scale(.77)">'+bowl+'</g></svg>';
 }
 window.kitchenSideDipSVG = sideDipSVG;
+function potLayers(){
+ const reg=window.KitchenAssets?.vessel('pot'), images=window.KitchenPortable?.images;
+ if(!reg?.back || !reg.front || images && (!images[reg.back] || !images[reg.front]))return null;
+ return reg;
+}
 function markup(dish = {}, opts = {}) {
  if(opts.foodOnly) return baseMarkup(dish,opts);
  if (window.KitchenSweetStudio?.valid(dish.sweet)) return window.KitchenSweetStudio.art(dish.sweet);
@@ -4853,6 +4891,11 @@ function markup(dish = {}, opts = {}) {
  if(dish.bake && window.KitchenSweet.active(dish)) return window.KitchenBaking.art(dish);
  const sweet = window.KitchenSweet.active(dish);
  const vKey = sweet ? 'dessert' : KV.vesselOf(dish);
+ const braise = dish.technique==='braise' && (vKey==='pot'||vKey==='plate');
+ if(braise || vKey==='pot' && window.KitchenStew?.(dish)){
+  const pot = potLayers();
+  return !pot && braise ? baseMarkup({...dish,vessel:'plate'},opts) : potMarkup(dish,opts,pot);
+ }
  const painted = !opts.customArt && !window.KitchenStew?.(dish) && items.length && A?.dishFor ? A.dishFor(vKey, items, dish, opts) : '';
  if (painted) {
   const label = items.map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + '的成品画';
@@ -4864,7 +4907,7 @@ function markup(dish = {}, opts = {}) {
  }
  if(window.KitchenSweet.active(dish))return window.KitchenSweet.art(dish);
  const v = KV.vesselOf(dish);
- if (v === 'pot'||dish.technique==='braise') return potMarkup(dish, opts);
+ if (v === 'pot') return potMarkup(dish, opts, potLayers());
  if (v === 'cup') return cupMarkup(dish, opts);
  const sc = window.KitchenSauce?.cleanSauce(dish.sauce);
  const tasting = dish.style === 'fun' && (dish.items || []).length;
@@ -4948,37 +4991,53 @@ function drizzle(spoons) {
 }
 
 const cache = new Map();
-let localPosters;
-function loadLocalPosters() {
- if (!localPosters) localPosters = new Promise((resolve, reject) => {
-  const script = document.createElement('script');
-  script.src = 'poster-art-data.js';
-  script.onload = resolve;
-  script.onerror = () => { localPosters = null; script.remove(); reject(Error('离线海报图片包未载入')); };
-  document.head.append(script);
- });
- return localPosters;
-}
-async function inline(url) {
- if ('file:' === 'file:') {
-  if(window.artbookInlineImage) return window.artbookInlineImage(url);
-  const images = window.KitchenPortable.images;
-  if (!images[url]) await loadLocalPosters();
-  if (!images[url]) throw Error('离线海报缺少图像：' + url);
-  return images[url];
+async function readAsset(url) {
+ if (/^data:image\//i.test(url)) return url;
+ const asset = new URL(url, document.baseURI);
+ if (asset.origin !== location.origin || !['http:', 'https:'].includes(asset.protocol)) {
+  throw Error('缺少离线菜图：' + url);
  }
- if (!cache.has(url)) cache.set(url, fetch(url).then(r => { if (!r.ok) throw Error('插画素材没载入'); return r.blob() })
-  .then(b => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b) }))
-  .catch(e => { cache.delete(url); throw e }));
+ const response = await fetch(asset.href);
+ if (!response.ok) throw Error('菜图加载失败：' + url);
+ const blob = await response.blob();
+ return new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+ });
+}
+function inline(path) {
+ const url = window.KitchenPortable?.images?.[path] || path;
+ if (!cache.has(url)) {
+  // An outer SVG can decode successfully even if its nested image is corrupt.
+  const pending = readAsset(url).then(async data => {
+   const image = new Image();
+   image.src = data;
+   await image.decode();
+   if (!image.naturalWidth || !image.naturalHeight) throw Error('插画没有尺寸');
+   return data;
+  }).catch(error => { cache.delete(url); throw error; });
+  cache.set(url, pending);
+ }
  return cache.get(url);
 }
 async function svg(dish, opts = {}) {
- let out = markup(dish, opts);
- // 独立 SVG 必须内嵌所有光栅素材，生成的 PNG 才能保留完整菜图。
- const files = [...new Set(Array.from(out.matchAll(/href="((?:assets|artbook\/cutouts)\/[A-Za-z0-9_+\/.-]+\.(?:webp|png|jpg))"/g), m => m[1]))];
- const data = await Promise.all(files.map(inline));
- files.forEach((f, i) => { out = out.split('href="' + f + '"').join('href="' + data[i] + '"') });
- return out;
+ const doc = new DOMParser().parseFromString(markup(dish, opts), 'image/svg+xml');
+ const root = doc.documentElement;
+ if (root.localName !== 'svg' || doc.querySelector('parsererror')) throw Error('菜图结构不可用');
+ // An SVG loaded as an Image cannot load nested external images, even on the same origin.
+ const xlink = 'http://www.w3.org/1999/xlink';
+ await Promise.all(Array.from(root.querySelectorAll('image'), async image => {
+  const src = image.getAttribute('href') || image.getAttributeNS(xlink, 'href');
+  if (!src || src.startsWith('#')) return;
+  const data = await inline(src);
+  image.setAttribute('href', data);
+  if (image.hasAttributeNS(xlink, 'href')) image.setAttributeNS(xlink, 'xlink:href', data);
+ }));
+ root.style.removeProperty('width');
+ root.style.removeProperty('height');
+ return new XMLSerializer().serializeToString(root);
 }
 window.dishArtMarkup = markup;
 window.kitchenArtDataURL = inline;
@@ -6267,6 +6326,9 @@ function openMeal(dishes,key,serveAt,onServed,saved,saveProgress,showList){
   const step=r.plan.steps[r.index];
   const minutes=step?minutesOf(step):0;
   r.stepEnd=minutes?Date.now()+minutes*60000:0;r.timerAnnounced=false;
+  if(minutes && /慢炖|焖煮|小火.{0,7}[煮炖焖]|炖至/.test(step.title+' '+step.text) && caution(r,step).includes('mc-wait')){
+   window.KitchenSound?.play('soup-simmer');
+  }
  }
  function caution(r,step){
   const words=[step.title,String(step.text||'').split('〔')[0]].join(' ');
@@ -7978,7 +8040,7 @@ function enqueue(msgs,preempt){
   const last=spoken.get(m.key);if(last&&now-last<180000)continue;
   spoken.set(m.key,now);if(m.tipId)shownTips.add(m.tipId);
   const entry=addLog({...m,who:'kanshan'});
-  if(chatOpen){if(!pref.quiet)window.KitchenSound?.speak?.(entry.text,{mood:entry.mood});react(entry);continue}
+  if(chatOpen){react(entry);continue}
   if(narrow.matches){unread++;showBadge();continue}
   if(pref.quiet){if(!String(m.key).startsWith('hello')){unread++;showBadge();nudge()}continue}
   queue.push(entry);
@@ -8042,7 +8104,10 @@ function besideSpot(el){
 }
 function showBubble(entry,spot){
   if(narrow.matches)return;
-  if(!pref.quiet)window.KitchenSound?.speak?.(entry.text,{mood:entry.mood});
+  if(!pref.quiet&&entry.id!==-1){
+   const mood=['happy','cheer'].includes(entry.mood)?'happy':['worry','alert'].includes(entry.mood)?'sad':'normal';
+   window.KitchenSound?.voice?.(mood);
+  }
  const dish=cfg.dish();
  bubble.innerHTML='<button type="button" class="pet-bubble-body" data-pet-ui="open" aria-label="打开看山聊天"><span class="pet-bubble-copy">'+esc(entry.text)+'</span></button>';
  bubble.dataset.mood=entry.mood||'';bubble.dataset.from=entry.from||'';bubbleEntry=entry;
@@ -8083,8 +8148,9 @@ const card=chat.querySelector('.pet-card'), question=chat.querySelector('#ask-qu
 function addLog(m){const e={...m,id:++seq,time:Date.now()};log.push(e);if(log.length>40)log.shift();return e}
 function refresh(){
  if(!chatOpen)return;
- const d=cfg.dish(),ctx=cfg.ctx(),key=JSON.stringify([ctx.onBoard,d,ctx.people]);
+ const d=cfg.dish(),ctx=cfg.ctx(),key=JSON.stringify([ctx.room,d,ctx.people]);
  if(key!==slipKey){slipMode='board';slipKey=key;answerText='';answerRefs=[]}
+ chat.querySelector('.pet-quick').hidden=!ctx.onBoard;
  const names=(d.items||[]).map(i=>window.KitchenDesign.ingredients[i.id]?.name||i.id);
  chat.querySelector('.pet-status').textContent=names.length?'正在看：'+names.join('、'):'等你在案板挑食材';
  const bell=chat.querySelector('.pet-bell');bell.setAttribute('aria-pressed',String(!!pref.quiet));bell.title=pref.quiet?'唤醒看山':'开启免打扰';
@@ -8113,17 +8179,29 @@ chat.addEventListener('click',e=>{
  if(e.target.closest('.pet-send'))sendQuestion();
 });
 question.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();sendQuestion()}});
-function openChat(focusAsk){
- if(!visible)return;
- if(!chatOpen){pack();chatOpen=true;chat.hidden=false;visibleChatViewport();body.setAttribute('aria-expanded','true');hideBubble(true);queue=[];unread=0;showBadge();refresh();requestAnimationFrame(()=>{if(chatOpen)walkTo(dock(),()=>setPose('release'))})}
+let chatOpener=null;
+function openChat(focusAsk,opener){
+ if(!visible&&!opener)return;
+ if(opener&&!pref.quiet)window.KitchenSound?.voice?.('normal');
+ if(!chatOpen){
+  chatOpener=opener||body;
+  if(visible)pack();
+  chatOpen=true;chat.hidden=false;visibleChatViewport();body.setAttribute('aria-expanded','true');
+  document.querySelector('.mast-chat')?.setAttribute('aria-expanded','true');
+  hideBubble(true);queue=[];unread=0;showBadge();refresh();
+  if(visible)requestAnimationFrame(()=>{if(visible&&chatOpen)walkTo(dock(),()=>setPose('release'))});
+ }
  (focusAsk?question:chat.querySelector('.pet-close')).focus({preventScroll:true});
 }
 function closeChat(restoreFocus=true){
  if(!chatOpen)return;
  chatOpen=false;chat.hidden=true;body.setAttribute('aria-expanded','false');
+ const headerButton=document.querySelector('.mast-chat');
+ headerButton?.setAttribute('aria-expanded','false');
  window.KitchenSound?.thinking?.(false,'pet-ask');
- if(pref.quiet)startRest(lastRest||undefined);else{resetDock();setPose('front')}
- if(restoreFocus)(narrow.matches?document.querySelector('.mast-chat'):body)?.focus({preventScroll:true});
+ if(visible){if(pref.quiet)startRest(lastRest||undefined);else{resetDock();setPose('front')}}
+ if(restoreFocus)(narrow.matches||chatOpener!==body?headerButton:body)?.focus({preventScroll:true});
+ chatOpener=null;
 }
 window.addEventListener('hashchange',()=>closeChat(false));
 
@@ -8173,7 +8251,7 @@ document.addEventListener('click',e=>{
   else command(k);
  }
 });
-body.addEventListener('click',e=>{if(suppressClick){suppressClick=false;e.preventDefault();return}chatOpen?closeChat():openChat(false)});
+body.addEventListener('click',e=>{if(suppressClick){suppressClick=false;e.preventDefault();return}if(!pref.quiet)window.KitchenSound?.voice?.('normal');chatOpen?closeChat():openChat(false)});
 chat.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeChat()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!bubble.hidden&&!chatOpen)hideBubble()});
 
@@ -8654,7 +8732,7 @@ function updateBasket(dish,inAir){
 let lastMurmur=0,murmurTimer=0;
 function murmur(text){
  if(!text||pref.quiet||chatOpen||current||Date.now()-lastMurmur<5500||busy())return;
-  window.KitchenSound?.speak?.(text,{chatter:true});lastMurmur=Date.now();murmurEl.textContent=text;murmurEl.hidden=false;
+  lastMurmur=Date.now();murmurEl.textContent=text;murmurEl.hidden=false;
  murmurEl.classList.remove('is-in');void murmurEl.offsetWidth;murmurEl.classList.add('is-in');
  clearTimeout(murmurTimer);murmurTimer=setTimeout(()=>{murmurEl.hidden=true},2400+text.length*60);
 }
@@ -8870,7 +8948,7 @@ function observe(dish,event){
  setTimeout(realign,160);
 }
 function agentReply(result){
- if(chatOpen){window.KitchenSound?.play('answer');if(!pref.quiet)window.KitchenSound?.speak?.(result.reply,{force:true})}
+ 
  slipMode='answer';answerText=result.reply||'';answerRefs=result.refs||[];addLog({ask:true,text:answerText});refresh();
 }
 function logAsk(text){addLog({who:'me',text});slipMode='answer';answerText='';answerRefs=[];refresh()}
@@ -10173,7 +10251,7 @@ function mapPage(){
  <section role="tabpanel" ${challengeTab==='friend'?'':'hidden'}>${sharedCard()}
  ${btn('friendEdit','为朋友设计关卡<small>挑几样食材，写一张单子发给朋友</small>','','secondary friend-entry')}
  <details class="diy-import"><summary>打开朋友的挑战码<small>粘贴朋友发来的码，直接开做</small></summary><form><label for="diy-share-input">粘贴挑战码或分享链接</label><div><input id="diy-share-input" autocapitalize="off" autocomplete="off" spellcheck="false" required placeholder="#diy=…"><button class="secondary" type="submit">打开</button></div><p role="status" aria-live="polite"></p></form></details>
- <span class="src-tag" data-src="example">示例</span>${btn('diyBlindExample','预置盲猜 · 蒜香烧豆角','','secondary')}</section><section role="tabpanel" ${challengeTab==='wish'?'':'hidden'}>${window.KitchenGuide.wishHTML()}</section><section role="tabpanel" ${challengeTab==='order'?'':'hidden'}>${dailyCard()}${window.KitchenSweetPlay?.orders()||''}
+ <span class="src-tag" data-src="example">示例</span>${btn('diyBlindExample','预置盲猜 · 蒜香烧豆角','','secondary')}</section><section role="tabpanel" ${challengeTab==='wish'?'':'hidden'}>${window.KitchenGuide.wishHTML()}</section><section role="tabpanel" ${challengeTab==='order'?'':'hidden'}>${dailyCard()}
  <div class="diy-chapters">${L.chapters.map(ch=>{const got=chapterStars(ch.id),all=L.levels.filter(l=>l.ch===ch.id).length*3;
   return `<section class="diy-rail diy-chapter" aria-labelledby="ch-${ch.id}"><header class="rail-head"><div><h2 id="ch-${ch.id}">${esc(ch.name)}</h2><p>${esc(ch.intro)}</p></div><span class="rail-count" aria-label="本章 ${got} 颗星，共 ${all} 颗">★ ${got} ／ ${all}</span></header>
   <ol class="diy-tickets">${L.levels.filter(l=>l.ch===ch.id).map(l=>ticket(l,nx)).join('')}</ol></section>`}).join('')}
@@ -10370,8 +10448,8 @@ function showComparison(r){
  if(!previewOwn)storeFriendBest();
  save();
  const box=ensureDialog();box.className=match.stars?'is-pass':'is-miss';
- box.innerHTML=`<div class="diy-card"><header class="diy-card-head has-portrait">${reactionPortrait(r)}<p class="diy-q">朋友点单 · ${esc(friend.title)}</p><h2 id="diy-score-title">和朋友的答案有 ${match.percent}% 相似</h2><p class="diy-line">${esc(match.hint)}</p></header><ol class="diy-stars" aria-label="本次 ${match.stars} 颗星">${['接近 · 65%','很像 · 85%','完全一致'].map((t,i)=>'<li class="'+(i<match.stars?'is-run':'')+'"><b aria-hidden="true">★</b><span>'+t+'</span></li>').join('')}</ol><p>${trend?esc(trend)+' · ':''}最好成绩 ${friendBest.percent}%</p><div class="diy-actions"><button type="button" class="secondary" data-diy="friend-leave">${previewOwn?'返回我的答案':'返回挑战'}</button><button type="button" class="primary" data-diy="again">回案板再试</button></div></div>`;
- box.showModal();window.KitchenSound?.play(match.stars?'stars':'serve',{count:match.stars});
+ box.innerHTML=`<div class="diy-card"><header class="diy-card-head has-portrait">${reactionPortrait(r)}<p class="diy-q">朋友点单 · ${esc(friend.title)}</p><h2 id="diy-score-title">和朋友的答案有 ${match.percent}% 相似</h2><p class="diy-line">${esc(match.hint)}</p></header><ol class="diy-stars" aria-label="本次 ${match.stars} 颗星">${['接近 · 65%','很像 · 85%','完全一致'].map((t,i)=>'<li class="'+(i<match.stars?'is-run':'')+'"><b aria-hidden="true">★</b><span>'+t+'</span></li>').join('')}</ol><p>${trend?esc(trend)+' · ':''}最好成绩 ${friendBest.percent}%</p>${!previewOwn&&match.stars?window.KitchenNext.to('challenge'):''}<div class="diy-actions"><button type="button" class="secondary" data-diy="friend-leave">${previewOwn?'返回我的答案':'返回挑战'}</button><button type="button" class="primary" data-diy="again">回案板再试</button></div></div>`;
+ box.showModal();window.KitchenSound?.play('challenge-result');
 }
 
 function friendBoard(){
@@ -10476,7 +10554,7 @@ async function submit(){
   const r=S.score(d),missing=Friend.checks(friend,d,steps).filter(([ok])=>!ok).map(([,t])=>t);
   if(r.quadrant==='red')missing.push(...r.red.map(x=>x.why));
   const box=ensureDialog();box.className=missing.length?'is-miss':'is-pass';
-  box.innerHTML='<div class="diy-card"><h2 id="diy-score-title">'+(missing.length?'这张单子还差一点':'好友挑战完成')+'</h2><p>'+esc(friend.title)+'</p><p>'+esc(missing.join(' · ')||('用 '+steps+' 步完成了朋友的点单。'))+'</p><button class="primary" data-diy="again">'+(missing.length?'回去调整':'查看我的成品')+'</button></div>';box.showModal();return;
+  box.innerHTML='<div class="diy-card"><h2 id="diy-score-title">'+(missing.length?'这张单子还差一点':'好友挑战完成')+'</h2><p>'+esc(friend.title)+'</p><p>'+esc(missing.join(' · ')||('用 '+steps+' 步完成了朋友的点单。'))+'</p><button class="primary" data-diy="again">'+(missing.length?'回去调整':'查看我的成品')+'</button></div>';box.showModal();window.KitchenSound?.play('challenge-result');return;
  }
  root.inert=true;
  result=S.score(d);judged=hasTicket()?L.judge(lv,d,steps):null;openId='';paint();
@@ -10494,9 +10572,7 @@ async function submit(){
  const fresh=mode==='friend'?[]:unlock(result);
  const earned=judged?record(judged):null;
  showResult(result,fresh,earned);
- if(result.quadrant==='red'||judged&&!judged.ok)window.KitchenSound?.play('lose');
- else if(earned){const count=Object.values(earned.run).filter(Boolean).length;if(count)window.KitchenSound?.play('stars',{count});}
- else window.KitchenSound?.play('serve');
+ window.KitchenSound?.play('challenge-result');
  aiComment(result,judged);
 }
 function storeFriendBest(){
@@ -10534,7 +10610,7 @@ function unlock(r){
 function ensureDialog(){
  if(dlg)return dlg;
  dlg=document.createElement('dialog');dlg.id='diy-score';dlg.setAttribute('aria-labelledby','diy-score-title');document.body.append(dlg);
- dlg.addEventListener('click',e=>{const b=e.target.closest('[data-diy]');if(e.target===dlg){dlg.close();return}if(!b)return;
+ dlg.addEventListener('click',e=>{if(e.target.closest('.next-stop button')){dlg.close();return}const b=e.target.closest('[data-diy]');if(e.target===dlg){dlg.close();return}if(!b)return;
   const k=b.dataset.diy;
   if(k==='again'||k==='close')dlg.close();
   if(k==='set-answer'&&mode==='friend'&&testingOwn&&friend.version===3){
@@ -10603,6 +10679,7 @@ function showResult(r,fresh,earned){
   ${earned?.freeUnlocked?'<p class="diy-unlock">第一章通关！“自由乱炖”解锁了。</p>':''}
   ${r.controversy?`<p class="diy-tag">争议菜：${esc(r.controversy)}</p>`:''}${r.yellow.map(y=>`<p class="diy-tag is-yellow">黄牌：${esc(y.why)}</p>`).join('')}
   ${fresh.length?`<p class="diy-unlock">图鉴 +${fresh.length}：${esc(fresh.join('、'))}</p>`:''}
+  ${(!j||j.ok)&&!(mode==='friend'&&(testingOwn||previewOwn))?window.KitchenNext.to('challenge'):''}
   <p class="diy-share-status" role="status" aria-live="polite"></p>
   <div class="diy-actions">${mode==='friend'&&testingOwn&&friend.version===3?'<button type="button" class="primary" data-diy="set-answer">用这份成品出题</button>':''}${actions}</div></div>`;
  }
@@ -12331,10 +12408,10 @@ function walkTo(x, done) {
   place(x, ms);
   later(ms, () => { clearInterval(walkTimer); el.classList.remove('is-walking'); face = 1; el.querySelector('.dine-actor').style.setProperty('--face', 1); frame('turn'); later(150, () => { frame('front'); done?.(); }); });
 }
-function say(text, ms = 2600, extra = '') {
+function say(text, ms = 2600, mood = 'normal') {
   const b = el.querySelector('.dine-say'); if (!b) return;
-  if (onScreen && !document.hidden) window.KitchenSound?.speak?.(text);
-  b.innerHTML = esc(text) + extra; b.hidden = false; b.style.left = pos + '%';
+  if (onScreen && !document.hidden) window.KitchenSound?.voice?.(mood);
+  b.textContent = text; b.hidden = false; b.style.left = pos + '%';
   b.classList.remove('is-in'); void b.offsetWidth; b.classList.add('is-in');
   clearTimeout(say.t); say.t = setTimeout(() => { b.hidden = true; }, ms);
 }
@@ -12377,7 +12454,8 @@ function react(it) {
   if (it.kind === 'spicy') diningSound('spicy');
   setFx(r.fx); pop(r.sound, '#753759');
   let t = 0; for (const [p, ms] of r.poses) { later(t, () => frame(p)); t += ms; }
-  say(it.warning||lines[(round + it.i) % lines.length], Math.max(2400, t));
+  const mood=it.warning||['spicy','sour','salty','strong'].includes(it.kind)?'sad':'happy';
+  say(it.warning||lines[(round + it.i) % lines.length], Math.max(2400, t),mood);
   tasted.add(it.i); el.querySelector(`.dine-plate[data-val="${it.i}"]`)?.classList.add('is-tasted');
   return t;
 }
@@ -22605,7 +22683,7 @@ function page() {
      <div class="jr-body"><div class="jr-text">${d.text.map(p => `<p>${esc(p)}</p>`).join('')}<p class="jr-sign">—— 看山</p></div><button type="button" class="jr-doodle jr-stack" data-jr-day="${esc(d.key)}" data-n="${Math.min(3,d.rows.length)}" aria-label="看这一天做的 ${d.rows.length} 道菜">${d.rows.slice(0,3).map(r=>`<span>${art(r)}</span>`).join('')}${d.rows.length>1?`<b>${d.rows.length} 道 · 点开看</b>`:''}</button></div>
      <div class="jr-stamps">${[...new Set(d.rows.flatMap(r=>[...(r.plots||[]).map(i=>'<span class="diary-stamp" data-kind="garden">菜园第 '+Number(i)+' 畦</span>'),...(r.url?['<span class="diary-stamp" data-kind="zhihu">'+(r.recipe?.origin&&!r.recipe.school&&!Object.keys(r.recipe.swaps||{}).length?'知乎原方':'知乎来源')+'</span>']:[]),...(r.recipe?.challenge?['<span class="diary-stamp" data-kind="challenge">挑战转真做</span>']:[]),...(r.tasteNote?['<span class="diary-stamp" data-kind="taste">'+esc(r.tasteNote)+'</span>']:[])]))].join('')}</div><ul class="jr-dishes">${dishes}</ul><div class="jr-acts"><button type="button" class="text-btn" data-do="zhihuDiary" data-val="${esc(d.key)}">分享这页到知乎</button></div></article>`;
   }).join('');
-  return head + board + `<section class="jr-book" aria-label="日记">${entries}</section>`;
+  return head + board + `<section class="jr-book" aria-label="日记">${entries}</section>`+window.KitchenNext.to('diary');
 }
 function day(k) { return days().find(d => d.key === k) || null; }
 
@@ -23249,12 +23327,32 @@ function diaryAnswer(day) {
 
 // 画一张问答卡（1080 宽）：问题、看山的回答、这几道菜的食材图、底部来源
 const rr = (x, a, b, w, h, r) => { x.beginPath(); if (x.roundRect) { x.roundRect(a, b, w, h, r); return; } x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); };
-const loadImg = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+async function loadImg(src) {
+  if (!src) return null;
+  const img = new Image();
+  img.src = src;
+  try { await img.decode(); return img; } catch { return null; }
+}
 function wrap(ctx, text, max) {
   const out = [];
   for (const para of String(text).split('\n')) {
+    const start = out.length;
     let line = '';
-    for (const ch of para) { if (ctx.measureText(line + ch).width > max && line) { out.push(line); line = ch; } else line += ch; }
+    // Keep trailing punctuation with its preceding character when wrapping canvas text.
+    const units = para.match(/[^，。！？；：、…）】」』”’][，。！？；：、…）】」』”’]*|[，。！？；：、…）】」』”’]+/gu) || [];
+    for (const unit of units) {
+      if (line && ctx.measureText(line + unit).width > max) { out.push(line); line = ''; }
+      line += unit;
+    }
+    // A short last line can take the preceding whole clause, e.g. “负责陪做饭和夸人。”
+    if (out.length > start && line.length <= 2) {
+      const previous = out[out.length - 1];
+      const tail = previous.match(/^(.+[，、：])([^，、：]+)$/u);
+      if (tail && ctx.measureText(tail[2] + line).width <= max) {
+        out[out.length - 1] = tail[1];
+        line = tail[2] + line;
+      }
+    }
     out.push(line);
   }
   return out;
@@ -23275,7 +23373,7 @@ async function card(post) {
   for (const l of q) { x.fillText(l, P, y); y += 74; }
   y += 24;
   const facePath = 'assets/chef-face.webp';
-  const face = await loadImg('file:' === 'file:' ? await window.kitchenArtDataURL(facePath) : facePath);
+  const face = await loadImg(await window.kitchenArtDataURL(facePath));
   if (face) { x.save(); x.beginPath(); x.arc(P + 34, y + 30, 34, 0, Math.PI * 2); x.clip(); x.drawImage(face, P, y - 4, 68, 68); x.restore(); }
   x.fillStyle = '#1f2520'; x.font = '700 34px ' + font; x.fillText('看山', P + 88, y + 22);
   x.fillStyle = '#8a8f80'; x.font = '400 28px ' + font; x.fillText('一起厨房里的做饭搭子 · 刚刚', P + 88, y + 62);
@@ -24074,9 +24172,6 @@ function garden({ x, y, s }, G) {
     fence += `<path d="M${fx} 42v${-h}" stroke="var(--bamboo-dry)" stroke-width="6.5" stroke-linecap="round"/><path d="M${fx + 2} 40v${-h + 4}" stroke="var(--key)" stroke-width="1.6" opacity=".55"/>`;
   }
   fence += `<path d="M-30 14Q190 6 410 14M-30 30Q190 22 410 30" stroke="var(--bamboo-dry)" stroke-width="4.5" fill="none"/><path d="M-30 12Q190 4 410 12" stroke="var(--key)" stroke-width="1.4" fill="none" opacity=".5"/><path d="M-60 50Q190 66 440 50" stroke="var(--shadow)" stroke-width="14" fill="none" opacity=".18" filter="url(#tt-b3)"/>`;
-  // 菜园的小木牌：记一笔总账
-  const label = G.showcase || G.empty ? '' : '一起做了 ' + G.total + ' 道';
-  if (label) fence += `<g class="tt-garden-sign"><path d="M-46 44V-6" stroke="#7a5232" stroke-width="5" stroke-linecap="round"/><rect x="-92" y="-40" width="92" height="38" rx="6" fill="#d9a868" stroke="#7a5232" stroke-width="3"/><text x="-46" y="-15" text-anchor="middle" font-size="${label.length > 7 ? 12.5 : 14}" font-weight="700" fill="#4a2c12" style="font-family:var(--serif,serif)">${esc(label)}</text></g>`;
   return { back: `<g transform="${T}"><path d="M-40 50Q180 70 420 52L470 30Q200 0 -60 20Z" fill="var(--shadow)" opacity=".22" filter="url(#tt-b8)"/>${soil}${weeds}</g>`, sway: `<g transform="${T}">${plants}${front}</g>`, fence: `<g transform="${T}">${fence}</g>` };
 }
 // 常做鸡蛋、鸡肉：篱笆边多几只鸡，低头啄米
@@ -24223,11 +24318,31 @@ const sign = `<div class="tt-sign"><div class="tt-sign-in">
  <p class="tt-ribbon"><span>和看山一起，做一桌好菜</span></p>
 </div></div>`;
 
+const phoneHome = matchMedia('(max-width:760px), (orientation:landscape) and (max-width:940px) and (max-height:530px)');
+
+const homeIcon = glyph => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg>`;
+const bookIcon = homeIcon('<path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2zM5 17a2 2 0 0 1 2-2h12M9 7h6M9 10h4"/>');
+const flameIcon = homeIcon('<path d="M13 2c1 5-2 6-2 9 2 0 3-2 4-3 3 3 4 6 3 9-1 3-3 4-6 4s-6-2-6-6c0-5 5-7 7-13z"/>');
+const potIcon = homeIcon('<path d="M4 12h16l-1 5a4 4 0 0 1-4 3H9a4 4 0 0 1-4-3l-1-5ZM2 13h2m16 0h2M7 9h10M10 6c-2-2 2-2 0-4m4 4c-1-1 1-2 0-3"/>');
+const arrowIcon = homeIcon('<path d="M5 12h13m-5-5 5 5-5 5"/>');
+
 function sceneHTML(o, L, mode, cls, painted = true) {
   const rnd = seeded(42), { W, H } = L;
   const lead = o.draft ? `接着做「${esc(o.draft)}」` : '开始做饭';
   const tableLabel = o.waiting ? '备菜台 · '+o.waiting+' 道待开饭' : o.dishes ? `我的餐桌 · ${o.dishes} 道` : '我的餐桌';
   const badge = o.stars && o.stars.max ? `<small class="tt-badge" aria-label="，已得 ${o.stars.have} 颗星，共 ${o.stars.max} 颗">★ ${o.stars.have} ／ ${o.stars.max}</small>` : '';
+  const compact = phoneHome.matches;
+  const gardenButton = window.KitchenGarden?.homeButton?.() || '';
+  const tourButton = window.KitchenGuide?.tourButton?.() || '';
+  const friendLabel = window.KitchenDiy?.friendLabel?.();
+  const friendButton = friendLabel ? `<button type="button" data-tt="daily"><span>${esc(friendLabel)}</span></button>` : '';
+  const tableAction = o.waiting ? 'tray' : 'table';
+  const tableButton = `<button type="button" class="tt-btn" data-tt="${tableAction}" style="--i:2"><span>${tableLabel}</span></button>`;
+  const planDiary = `<button type="button" class="tt-note tt-plan" data-tt="plan">本餐计划</button><button type="button" class="tt-note" data-tt="diary">${bookIcon}<span>看山的日记</span></button>`;
+  const demoButton = '<button type="button" data-tt="demo" class="tt-demo-route">快速体验路线</button>';
+  const community = '<details class="tt-community" hidden></details>';
+  const weatherSource = '<details class="tt-wx-source" hidden><summary>和风天气</summary><div></div></details>';
+  const phoneIndex = `<details class="tt-home-index"><summary>${bookIcon}我的厨房</summary><div class="tt-home-index-items">${planDiary}${gardenButton ? tableButton : ''}${friendButton}${weatherSource}${community}</div></details>`;
   const svg = (c, body) => `<svg class="tt-art ${c}" viewBox="0 0 ${W} ${H}" overflow="visible" aria-hidden="true">${body}</svg>`;
   const midA = rolling(L, L.mid[0], 'tt-mid'), midB = rolling(L, L.mid[1], 'tt-mid2');
   const G = window.KitchenJournal?.garden?.() || SHOWCASE, g = garden(L.garden, G), Hs = L.cottage, s = Hs.s, A = L.actor, [sx, sy] = L.sun, [mx, my] = L.moon, F = L.front;
@@ -24248,7 +24363,7 @@ function sceneHTML(o, L, mode, cls, painted = true) {
   const today = new Date(), T = window.KitchenSeasons?.term?.(today);
   const backdrop = backdropFor(time,mode);
 
-  return `<div class="tt-stage ${painted ? 'tt-painted' : ''} ${cls}" tabindex="-1" data-mode="${mode}" data-time="${time}" data-season="${T?.season || 'summer'}" data-weather="none" style="--crane:${L.crane}vh">
+  return `<div class="tt-stage ${painted ? 'tt-painted' : ''} ${cls}" tabindex="-1" data-mode="${mode}" data-home-layout="${compact ? 'compact' : 'full'}" data-time="${time}" data-season="${T?.season || 'summer'}" data-weather="none" style="--crane:${L.crane}vh">
  ${defs(L)}
  <div class="tt-sky" aria-hidden="true"></div>
  ${painted ? '<div class="tt-location" aria-hidden="true"><img class="tt-landscape" src="'+backdrop+'" alt="" fetchpriority="high"></div>' : ''}
@@ -24286,22 +24401,22 @@ function sceneHTML(o, L, mode, cls, painted = true) {
  <div class="tt-grain" aria-hidden="true"></div>
  <div class="tt-bars" aria-hidden="true"><i></i><i></i></div>
  <div class="tt-ui">
-  ${painted ? '<header class="tt-film-title"><h1>一起厨房</h1><p>和看山一起，做一桌好菜</p>'+ (window.KitchenGuide?.tourButton?.()||'') +'</header>' : sign}
+  ${painted ? '<header class="tt-film-title"><h1>一起厨房</h1><p>和看山一起，做一桌好菜</p>'+ (compact ? '' : tourButton) +'</header>' : sign}
   <p class="tt-say" role="status" hidden></p>
-  <details class="tt-community" hidden></details>
+  ${compact ? '' : community}
   <nav class="tt-menu" aria-label="开始">
-   <button type="button" class="tt-btn is-main" data-tt="board" style="--i:0"><span>${lead}</span></button>
+   <button type="button" class="tt-btn is-main" data-tt="board" style="--i:0">${compact ? potIcon : ''}<span>${lead}</span>${compact ? arrowIcon : ''}</button>
    <div class="tt-btn tt-challenge-entry" style="--i:1">
-    <button type="button" data-tt="diy"><span>看山挑战</span>${badge}</button>
-    ${window.KitchenDiy?.friendLabel?.()?'<button type="button" data-tt="daily"><span>'+esc(window.KitchenDiy.friendLabel())+'</span></button>':''}
+    <button type="button" data-tt="diy">${compact ? flameIcon : ''}<span>看山挑战</span>${badge}</button>
+    ${compact ? '' : friendButton}
    </div>
-   <button type="button" class="tt-btn" data-tt="${o.waiting?'tray':'table'}" style="--i:2"><span>${tableLabel}</span></button>
-   <div class="tt-links"><button type="button" data-tt="demo" class="tt-demo-route">快速体验路线</button></div>
+   ${compact && gardenButton ? gardenButton : tableButton}
+   <div class="tt-links">${compact ? tourButton : ''}${demoButton}</div>
   </nav>
   <button type="button" class="tt-skip" data-tt="skip">点一下跳过</button>
-  <button type="button" class="tt-kanshan-hit" data-tt="poke" aria-label="和看山打个招呼"></button>
-  ${hasGarden ? `<div class="tt-garden-hit" aria-label="我的菜园"><button type="button" class="tt-garden-tag" data-gd="go">进菜园 · 做过 ${G.total} 道</button>${[...G.back.map((p,i)=>({p,x:5+i*17,y:12})),...G.front.map((p,i)=>({p,x:4+i*12.8,y:61}))].filter(({p})=>p.count>0).map(({p,x,y})=>`<button type="button" class="tt-crop-button" style="left:${x}%;top:${y}%" data-story="crop" data-value="${esc(p.id)}" title="${esc(p.name)} · ${p.count} 次" aria-label="${esc(p.name)}，查看做过的菜"></button>`).join('')}</div>` : ''}
-  <div class="tt-corner">${window.KitchenGarden?.homeButton?.()||''}<button type="button" class="tt-chip" data-tt="sky" title="今日日期"><b>${today.getMonth()+1}月${today.getDate()}日</b><span class="tt-wx"></span></button><details class="tt-wx-source" hidden><summary>和风天气</summary><div></div></details><button type="button" class="tt-note tt-plan" data-tt="plan">本餐计划</button><button type="button" class="tt-note" data-tt="diary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"/><path d="M5 17a2 2 0 0 1 2-2h12M9 7h6M9 10h4"/></svg><span>看山的日记</span></button></div>
+  <button type="button" class="tt-kanshan-hit" data-tt="poke" aria-label="和看山打个招呼">${compact ? '<span class="tt-poke-label" aria-hidden="true">打个招呼</span>' : ''}</button>
+  ${hasGarden ? `<div class="tt-garden-hit" aria-label="我的菜园"><button type="button" class="tt-garden-tag" data-gd="go">进菜园</button>${[...G.back.map((p,i)=>({p,x:5+i*17,y:12})),...G.front.map((p,i)=>({p,x:4+i*12.8,y:61}))].filter(({p})=>p.count>0).map(({p,x,y})=>`<button type="button" class="tt-crop-button" style="left:${x}%;top:${y}%" data-story="crop" data-value="${esc(p.id)}" title="${esc(p.name)} · ${p.count} 次" aria-label="${esc(p.name)}，查看做过的菜"></button>`).join('')}</div>` : ''}
+  <div class="tt-corner">${compact ? '' : gardenButton}<button type="button" class="tt-chip" data-tt="sky" title="今日日期"><b>${today.getMonth()+1}月${today.getDate()}日</b><span class="tt-wx"></span></button>${compact ? phoneIndex : weatherSource + planDiary}</div>
  </div>
  <div class="tt-curtain" aria-hidden="true"></div>
 </div>`;
@@ -24351,10 +24466,24 @@ function placeSun() {
 function placeHit() {
   const a = stage?.querySelector('.tt-actor-body'), hit = stage?.querySelector('.tt-kanshan-hit');
   if (!a || !hit) return;
-  const r = a.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  const actor = a.parentElement;
+  actor.style.removeProperty('translate');
+  const s = stage.getBoundingClientRect(), bodyRect = a.getBoundingClientRect();
+  const basketRect = actor.querySelector('.tt-basket').getBoundingClientRect();
+  const right = Math.max(bodyRect.right, basketRect.right);
+  const bottom = Math.max(bodyRect.bottom, basketRect.bottom);
+  let shift = 0;
+  for (const el of stage.querySelectorAll('.tt-menu,.tt-demo-route')) {
+    const box = el.getBoundingClientRect();
+    if (bodyRect.left < box.right && right > box.left) shift = Math.max(shift, bottom + 16 - box.top);
+  }
+  if (shift > 0) actor.style.translate = '0 -' + Math.ceil(shift) + 'px';
+  const r = a.getBoundingClientRect();
   Object.assign(hit.style, { left: R(r.left - s.left + r.width * .22) + 'px', top: R(r.top - s.top + r.height * .06) + 'px', width: R(r.width * .56) + 'px', height: R(r.height * .86) + 'px' });
   const say = stage.querySelector('.tt-say');
-  say.dataset.cx = R(r.left - s.left + r.width * .5); say.style.left = say.dataset.cx + 'px'; say.style.bottom = R(s.bottom - r.top - r.height * .04) + 'px';
+  say.dataset.cx = R(r.left - s.left + r.width * .5);
+  say.style.bottom = Math.ceil(s.bottom - r.top + 5) + 'px';
+  if (!say.hidden) placeSpeech(say);
   // 菜园热区：按世界坐标换到屏幕上
   const L = LAYOUTS[mode], gh = stage.querySelector('.tt-garden-hit'), h = stage.clientHeight, w = h * L.W / L.H, left = (stage.clientWidth - w) / 2, k = h / L.H, G0 = L.garden;
   if (gh) Object.assign(gh.style, { left: R(left + (G0.x - 20 * G0.s) * w / L.W) + 'px', top: R((G0.y - 150 * G0.s) * k) + 'px', width: R(420 * G0.s * w / L.W) + 'px', height: R(200 * G0.s * k) + 'px' });
@@ -24469,12 +24598,16 @@ const LINES = () => {
   return [first, window.KitchenCommunity?.hotLine(), K?.term?.(new Date()).line, K?.weatherLine?.(weatherNow), J?.gardenLine?.(), '番茄、鸡蛋、青菜，今天的篮子很新鲜。', opts.draft ? `「${opts.draft}」还在案板上，接着做？` : '点「开始做饭」，我们一起上案板。', '想被我点单？去「看山挑战」。', time === 'night' ? '萤火虫出来了，菜园里好安静。' : '菜园里的番茄红了。', '我会跟着你，一步一步做。'];
 };
 let lineIdx = 0;
-function say(text, ms = 2800) {
-  const el = stage.querySelector('.tt-say');
-  window.KitchenSound?.speak?.(text); el.textContent = text; el.hidden = false;
+function placeSpeech(el) {
   // 看山站在屏幕边上时，气泡往里挪，尾巴仍指着看山
   const cx = Number(el.dataset.cx) || el.offsetLeft, w = el.offsetWidth, vw = stage.clientWidth, x = Math.max(w / 2 + 8, Math.min(cx, vw - w / 2 - 8));
   el.style.left = R(x) + 'px'; el.style.setProperty('--tail', R(Math.max(18, Math.min(w - 18, cx - x + w / 2))) + 'px');
+}
+
+function say(text, ms = 2800) {
+  const el = stage.querySelector('.tt-say');
+  window.KitchenSound?.voice?.('normal'); el.textContent = text; el.hidden = false;
+  placeHit();
   el.classList.remove('is-in'); void el.offsetWidth; el.classList.add('is-in');
   clearTimeout(sayTimer); sayTimer = setTimeout(() => { el.hidden = true; delete stage.dataset.busy; frame('front'); }, ms);
 }
@@ -24506,10 +24639,14 @@ function run(short) {
     later(Math.max(T.menu + 600, T.enter + T.walk + (short ? 1100 : 1500)), () => settle());
   });
 }
+let homeObserver;
 function paint(cls, painted = true) {
   mode = modeNow();
   root.innerHTML = sceneHTML(opts, LAYOUTS[mode], mode, cls + (reduced.matches ? ' is-still' : ''), painted);
   stage = root.querySelector('.tt-stage');
+  homeObserver = new ResizeObserver(() => { if (phase === 'title') placeHit(); });
+  homeObserver.observe(stage);
+  homeObserver.observe(stage.querySelector('.tt-menu'));
   const scenery = stage.querySelector('.tt-landscape');
   const current = stage;
   scenery?.addEventListener('error', () => {
@@ -24534,10 +24671,12 @@ function start(o = {}) {
     if (!intro) settle(); else run(short);
   });
 }
-function stop() { timers.forEach(clearTimeout); timers = []; clearTimeout(idleTimer); clearInterval(walkTimer); clearTimeout(sayTimer); clearTimeout(blinkTimer); phase = 'off'; }
+function stop() { homeObserver?.disconnect(); timers.forEach(clearTimeout); timers = []; clearTimeout(idleTimer); clearInterval(walkTimer); clearTimeout(sayTimer); clearTimeout(blinkTimer); phase = 'off'; }
 function go(where) { stop(); onGo?.(where); }
 root.addEventListener('click', e => {
   if (e.target.closest('[data-kitchen-music],[data-kitchen-sound],.vol-menu')) return;
+  const index = stage?.querySelector('.tt-home-index[open]');
+  if (index && !index.contains(e.target)) index.open = false;
   const b = e.target.closest('[data-tt]');
   if (!b) { if (phase === 'intro') skip(); return; }
   const k = b.dataset.tt;
@@ -24549,6 +24688,14 @@ root.addEventListener('click', e => {
   else if (phase === 'title') go(k);
   else skip();
 });
+root.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const index = stage?.querySelector('.tt-home-index[open]');
+  if (!index) return;
+  index.open = false;
+  index.querySelector('summary').focus();
+  e.stopPropagation();
+});
 function key(e) {
   if ((phase === 'intro' || phase === 'loading') && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { e.preventDefault(); skip(); return true; }
   return false;
@@ -24559,7 +24706,7 @@ addEventListener('resize', () => {
   if (!stage || phase === 'off') return;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (modeNow() !== mode) { stop(); paint('is-instant'); phase = 'intro'; settle(); return; }
+    if (modeNow() !== mode || (stage.dataset.homeLayout === 'compact') !== phoneHome.matches) { stop(); paint('is-instant'); phase = 'intro'; settle(); return; }
     placeSun(); if (phase === 'title') placeHit();
   }, 120);
 });
@@ -25275,38 +25422,15 @@ window.KitchenSweetArt = {
 (() => {
 'use strict';
 const R=window.KitchenSweetRecipes, key='together-kitchen.sweet-collection.v1';
-const requests=[
- {id:'crisp',name:'下午茶的脆口',base:'cookie',goals:['黄油曲奇','香脆档','少甜'],score:s=>[s.base==='cookie',s.base==='cookie'&&s.texture===2,s.sweet===0]},
- {id:'cold',name:'辣菜后的清凉',base:'yogurt',goals:['酸奶碗或布丁','轻盈或嫩滑档','加一种鲜果'],score:s=>[['pudding','yogurt'].includes(s.base),['pudding','yogurt'].includes(s.base)&&s.texture===0,s.tops.some(k=>['strawberry','blueberry','mango'].includes(k))]},
- {id:'tea',name:'给咖啡配块浓巧',base:'brownie',goals:['布朗尼','湿软档','加杏仁碎'],score:s=>[s.base==='brownie',s.base==='brownie'&&s.texture===0,s.tops.includes('nuts')]}
-];
-let memory={seen:{},best:{},order:'',last:null};
+let memory={seen:{}};
 function read(){
- try{const saved=JSON.parse(localStorage.getItem(key));if(saved && typeof saved==='object')memory={seen:saved.seen||{},best:saved.best||{},order:saved.order||'',last:saved.last||null};}catch{}
+ try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.seen && typeof saved.seen==='object')memory={seen:saved.seen};}catch{}
  return memory;
 }
-function write(data){memory=data;try{localStorage.setItem(key,JSON.stringify(data));}catch{}}
 function record(spec){
- const s=R.clean(spec); if(!s)return;
- const data=read(), order=requests.find(r=>r.id===data.order);
- data.seen[s.base+'-'+s.texture]=true;
- if(order){
-   const checks=order.score(s),stars=checks.filter(Boolean).length;
-   data.best[order.id]=Math.max(Number(data.best[order.id])||0,stars);
-   data.last={id:order.id,stars,checks}; data.order='';
- }
- write(data);
-}
-function stars(value){const n=Math.max(0,Math.min(3,Math.round(Number(value))||0));return '★'.repeat(n)+'☆'.repeat(3-n);}
-function active(){
- const data=read(), order=requests.find(r=>r.id===data.order);
- if(order)return '<p class="ks-order-note"><b>看山的点单 · '+order.name+'</b> '+order.goals.join(' / ')+'<button type="button" data-ks-play="cancel">取消点单</button></p>';
- const last=requests.find(r=>r.id===data.last?.id);
- return last?'<p class="ks-order-note"><b>'+last.name+' '+stars(data.last.stars)+'</b> '+last.goals.map((g,i)=>(data.last.checks?.[i]?'✓ ':'○ ')+g).join(' / ')+'</p>':'';
-}
-function orders(){
- const data=read();
- return '<details class="ks-play-panel diy-dessert"><summary>看山的甜品点单</summary><div class="ks-orders">'+requests.map(o=>'<article><b>'+o.name+'</b><p>'+o.goals.join(' · ')+'</p><button type="button" data-do="nav" data-val="sweet" data-ks-order="'+o.id+'">去接单</button><small aria-label="历史星级">'+stars(data.best[o.id]||0)+'</small></article>').join('')+'</div></details>';
+ const s=R.clean(spec);if(!s)return;
+ const data=read();data.seen[s.base+'-'+s.texture]=true;
+ try{localStorage.setItem(key,JSON.stringify(data));}catch{}
 }
 function album(){
  const {seen}=read();
@@ -25318,13 +25442,10 @@ function album(){
  return '<details class="ks-play-panel"><summary>甜品图鉴 · '+count+' / 33</summary><div class="ks-collection">'+rows.join('')+'</div></details>';
 }
 document.addEventListener('click',event=>{
- const button=event.target.closest?.('[data-ks-order],[data-ks-collect],[data-ks-play]');if(!button)return;
- const data=read(), order=requests.find(r=>r.id===button.dataset.ksOrder);
- if(order){if(!window.KitchenSweetStudio.select(order.base,1))return;data.order=order.id;data.last=null;write(data);}
- else if(button.dataset.ksCollect)window.KitchenSweetStudio.select(button.dataset.ksCollect,Number(button.dataset.texture));
- else if(button.dataset.ksPlay==='cancel'){data.order='';data.last=null;write(data);button.closest('.ks-order-note')?.remove();}
+ const button=event.target.closest?.('[data-ks-collect]');
+ if(button)window.KitchenSweetStudio.select(button.dataset.ksCollect,Number(button.dataset.texture));
 },true);
-window.KitchenSweetPlay={album,orders,active,record};
+window.KitchenSweetPlay={album,record};
 })();
 
 ;
@@ -25686,7 +25807,7 @@ function previewContents(s) {
       <p>${e(locked?(b.fridge?'正在冷藏定型…':'正在烘烤…'):R.summary(d))}</p>
       <div class="ks-actions">${makeButton}${button('preview','看配方','','secondary')}
         ${button('undo','撤销上一步','','text-btn',undoStack.length||locked?'':'disabled')}
-        ${s.edit?button('cancelEdit','放弃修改','','text-btn'):''}</div>`;
+        ${s.edit?button('cancelEdit','放弃修改','','text-btn'):''}</div>${!locked&&!s.edit&&s.tray.some(row=>row.dish.sweetId)?window.KitchenNext.to('pastry'):''}`;
 }
 function updateSelection(s) {
   const studio=document.querySelector('.ks-studio');
@@ -25720,7 +25841,7 @@ function page() {
   const disable=locked?'disabled':'';
   return `<section class="ks-studio">
     <header class="ks-head"><div><h1 tabindex="-1">甜品台</h1><p>选个底、调口感、加点缀，3 秒出一份饭后甜。</p></div>${host.switcher?.()||''}
-      <div class="ks-actions"><button type="button" data-do="focusAsk" class="secondary">问看山</button></div></header>${window.KitchenSweetPlay?.active()||''}${pickLine}
+      <div class="ks-actions"><button type="button" data-do="focusAsk" class="secondary">问看山</button></div></header>${pickLine}
     <div class="ks-bench"><div class="ks-controls">
       <fieldset ${disable}><legend>基础款</legend>${baseButtons}<p class="ks-mix">想自己拌水果酸奶杯？<button type="button" class="text-btn" data-do="vessel" data-val="mix">去冷拌台自由搭配 →</button></p></fieldset>
       <fieldset class="ks-settings" ${disable}><legend>调口感</legend>
@@ -26007,7 +26128,7 @@ const TOURS={
   ['.board-side','右边看成品','成品图、用料和时间跟着你的选择变。做好了，就点这里的「放进备菜台」。'],
   ['.kanshan-pet','有事问看山','点一下看山就能聊：这盘加什么、谁先下锅、知乎怎么说。按住能把它拖走，气泡里可以让它安静会儿。'],
   ['.tray-bar','备菜台：凑一桌再开饭','做好的菜先放进蒸笼。点蒸笼能看做法、开始下厨（一步一屏带计时）。凑齐了点「开饭」，看山会挨盘尝。'],
-  ['.mast-side','别的地方都在右上角','看山挑战、经验库、收藏册、日记在这里。忘了什么在哪，点「手册」。']]},
+  ['.mast-side','逛逛厨房','点「看山挑战」接单，点「菜园」去收菜。收藏册和经验库在「菜单」里。']]},
  diy:{view:'diy',ready:'#diy-root',steps:[
   ['#diy-root [data-do="diyLevel"].is-next:not(:disabled), #diy-root [data-do="diyLevel"].diy-continue, #diy-root [data-do="diyLevel"]:not(:disabled), #diy-root .diy-back','挑一张看山的点单','每关一张单子，亮着的是下一关。照着单子做，最多能拿三颗星。'],
   ['#diy-root .diy-order','单子上写着目标','看山想要多好吃、多「雷霆」（离谱）。★ 做进目标区，★★ 在规定步数内做到，★★★ 找到隐藏组合。'],
@@ -26570,10 +26691,12 @@ function tap(event){
   if(node===scene.swallow&&event.detail){scene.swallow=null;return}
   // A player may deliberately set the gardener over a sign. A short tap on the sign
   // still selects the bed; pressing and moving at that same point still carries him.
-  if(event.detail){
+  if(event.detail&&a.id==='kanshan'){
     const marker=document.elementsFromPoint(event.clientX,event.clientY).find(el=>el.matches('.gd-marker'));
     if(marker&&scene.map.contains(marker)){marker.closest('.gd-bed').click();return}
   }
+  if(a.id==='kanshan')window.KitchenSound?.voice?.('normal');
+  if(a.id==='cat'||a.id==='dog')window.KitchenSound?.play('pet-'+a.id);
   wanderPet(a,true);schedule();
 }
 function keydown(event){
@@ -27269,18 +27392,19 @@ function plant(i,id=picked()){
 }
 function water(i){const p=st.plots[i];if(!p||p.water===day()||state(p,Date.now())===3)return;
  p.water=day();p.waters=count(p.waters)+1;p.boost=(p.boost||0)+duration(p)*.1;today().acted=1;notice='浇好了，'+word(p.id)+'的生长时间缩短了一成。';}
+let harvestNext=null;
 function harvest(i){
  const p=st.plots[i];if(!p||state(p,Date.now())<3)return;
  settle(p,Date.now());const n=crops[p.id].yieldCount*(p.mut==='giant'?2:1);
  if(!p.mut){const q=((st.harvestPlots??={})[p.id]??=[]);while(q.length<(st.basket[p.id]||0))q.push(null);for(let j=0;j<n;j++)q.push(i+1);}
  const bag=p.mut?st.mbasket:st.basket,k=p.mut?p.id+':'+p.mut:p.id;bag[k]=(bag[k]||0)+n;
  const d=st.dex[p.id]||{n:0,mut:[]};d.n++;if(p.mut&&!d.mut.includes(p.mut))d.mut.push(p.mut);st.dex[p.id]=d;
- st.plots[i]=null;today().acted=1;tab='basket';notice='收下 '+n+' 份'+(names[p.mut]||'')+word(p.id)+'。';window.KitchenSound?.play?.('sprout');
+ harvestNext={id:p.id,mutated:!!p.mut};st.plots[i]=null;today().acted=1;tab='basket';notice='收下 '+n+' 份'+(names[p.mut]||'')+word(p.id)+'。';window.KitchenSound?.voice?.('happy');
 }
 function sell(k){const mut=knownMut(k);if(!known(k)&&!mut)return;
  const b=mut?st.mbasket:st.basket;if(!b[k])return;
  if(!mut)st.harvestPlots?.[k]?.shift();if(!--b[k])delete b[k];const [id,kind]=k.split(':'),n=prices[kind]||1;
- credit(n,'送给看山');notice='送了 1 份'+(names[kind]||'')+word(id)+'，收下 '+n+' 张种子券。';
+ credit(n,'送给看山');harvestNext={sold:true};window.KitchenSound?.voice?.('happy');notice='送了 1 份'+(names[kind]||'')+word(id)+'，收下 '+n+' 张种子券。';
 }
 // Coordinates in the garden painting, measured at the centre of each earthen bed.
 const beds=[[49,41],[25,52],[73,52],[49,67],[18,75],[80,74]];
@@ -27294,6 +27418,12 @@ function tile(i,now){
  return '<button class="gd-bed" data-gd="bed" data-i="'+i+'" type="button" aria-pressed="'+(selected===i)+'" aria-label="第'+numbers[i]+'畦，'+status+'" style="--x:'+x+'%;--y:'+y+'%;--order:'+i+'">'+plants+'<span class="gd-marker'+(s===3?' gd-ready':'')+'">'+(s===3?'✓':numbers[i])+'</span></button>';
 }
 function detail(now){
+ if(harvestNext){
+  const {id,mutated,sold}=harvestNext;
+  if(sold)return window.KitchenNext.card('种子券收好了，咱们去小铺挑点东西吧。',button('tab','逛看山小铺 →','data-id="shop"'));
+  if(mutated)return window.KitchenNext.card('这次收到了变异作物，收获篮里可以把它送给我换券。',button('tab','打开收获篮 →','data-id="basket"'));
+  return window.KitchenNext.card(word(id)+'刚从地里摘下来，带上案板做道菜吧。','<button type="button" class="next-action" data-story="season" data-value="'+id+'">带'+word(id)+'上案板 →</button>');
+ }
  if(tab==='decor')return '<div><small>菜园布置</small><p>'+decor.message()+'</p></div>'+button('tab','种菜','data-id="seeds"');
  if(window.KitchenGardenMap?.region()==='meadow')return '<div><small>树荫草坪</small><p>摆件可以放在树下，也可以沿小路挪回菜地。</p></div>'+button('tab','布置草坪','data-id="decor"');
  const p=st.plots[selected],s=p?state(p,now):-1,id=picked();
@@ -27331,14 +27461,48 @@ function tabButtons(){return Object.entries(tabs).map(([k,name])=>'<button data-
 function wallet(){return '<span>种子券</span><b>'+st.tickets+'</b><button type="button" data-gd="tab" data-id="shop" class="gds-shop-link" aria-controls="gd-tools">看山小铺 ›</button>'}
 function banner(){const t=window.KitchenSeasons?.term?.()?.name;return (t?t+' · ':'')+(lucky(Date.now())?'今天成熟的作物更容易变异':'当季作物长得更快')}
 function assetHTML(){return '<div class="gd-scenery" aria-hidden="true"><img class="gd-land" src="assets/scenes/garden-yard.webp" alt="" width="1536" height="1024" draggable="false"><img class="gd-land" src="assets/scenes/garden-meadow.webp" alt="" width="1536" height="1024" draggable="false"></div>'}
-let shedOpen=true,hintDone=false;
+const smallGarden=matchMedia('(max-width:760px), (max-width:1000px) and (max-height:500px) and (orientation:landscape)');
+let shedOpen=!smallGarden.matches,hintDone=false;
+function shedLabel(){return shedOpen?'收起园艺工具':'打开园艺工具'}
+function setShed(open){
+ shedOpen=open;
+ const shed=document.getElementById('gd-shed');
+ if(!shed)return;
+ const toggle=shed.parentElement.querySelector('.gd-shed-toggle');
+ toggle.setAttribute('aria-expanded',String(open));
+ toggle.textContent=shedLabel();
+ if(!open&&shed.contains(document.activeElement))toggle.focus({preventScroll:true});
+ shed.inert=!open;
+ shed.dataset.open=String(open);
+}
+smallGarden.addEventListener('change',()=>setShed(!smallGarden.matches));
 function hintSeen(){try{return hintDone||localStorage.getItem('kitchen.garden.hint')==='1'}catch{return hintDone}}
 function dismissHint(event){if(!event.target.closest('#gd-view'))return;
  const hint=document.querySelector('.gd-hint');if(!hint)return;hintDone=true;hint.classList.add('is-seen');try{localStorage.setItem('kitchen.garden.hint','1')}catch{}}
 document.addEventListener('pointerdown',dismissHint);document.addEventListener('click',dismissHint);
 document.addEventListener('click',event=>{
  const toggle=event.target.closest('.gd-shed-toggle'),quick=event.target.closest('.gds-shop-link');if(!toggle&&!quick)return;
- shedOpen=quick?true:!shedOpen;const shed=document.querySelector('.gd-shed');if(shed){shed.dataset.open=String(shedOpen);shed.parentElement.querySelector('.gd-shed-toggle').setAttribute('aria-expanded',String(shedOpen));}
+ setShed(quick?true:!shedOpen);
+});
+// The drawer handle owns its drag. Tabs, tools and the scenery keep their own gestures.
+let handleDrag=null;
+document.addEventListener('pointerdown',e=>{
+ const handle=e.target.closest('.gd-shed-toggle');
+ if(!handle||!smallGarden.matches||!e.isPrimary||e.button!==0)return;
+ handleDrag={id:e.pointerId,start:e.clientY,handle};
+ handle.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointercancel',e=>{if(handleDrag?.id===e.pointerId)handleDrag=null});
+document.addEventListener('pointerup',e=>{
+ if(handleDrag?.id!==e.pointerId)return;
+ const {start,handle}=handleDrag;
+ handleDrag=null;
+ const dy=e.clientY-start;
+ if(Math.abs(dy)<24)return;
+ setShed(dy<0);
+ const suppress=event=>{if(event.detail>0){event.stopImmediatePropagation();event.preventDefault()}};
+ handle.addEventListener('click',suppress,{once:true,capture:true});
+ setTimeout(()=>handle.removeEventListener('click',suppress,true),0);
 });
 function gardenMap(now){
  const editing=tab==='decor';
@@ -27359,10 +27523,12 @@ function mountMap(now){
  if(fresh)life.mount(map,model);else life.sync(map,model);
 }
 function page(){
+ if(!document.querySelector('#garden-root'))shedOpen=!smallGarden.matches;
  sync();decor.applyOutfit(decor.model(st));const now=Date.now();notice='';selected=Math.max(0,Math.min(5,selected));
+ harvestNext=null;
  const html='<div id="garden-root"><header class="gd-heading"><div><h1 tabindex="-1">看山的菜园</h1><p>'+banner()+'</p></div><div id="gd-wallet" class="gd-wallet">'+wallet()+'</div></header>'+
  '<div class="gd-workspace"><section class="gd-yard" aria-label="菜园">'+gardenMap(now)+'<div class="gd-detail" id="gd-detail">'+detail(now)+'</div></section>'+
- '<button type="button" class="gd-shed-toggle" aria-expanded="'+shedOpen+'">小铺</button><aside class="gd-shed" data-open="'+shedOpen+'" aria-label="园艺工具"><div class="gd-tabs" id="gd-tabs">'+tabButtons()+'</div><div id="gd-tools">'+toolsHTML()+'</div><details class="gd-rules"><summary>种子券从哪里来？</summary><p>心愿每盖一个章、挑战每添一颗星，各得一张。同一天做齐一道菜、一锅汤和一份甜品，还能得一张。</p><p>每天可给每畦浇一次水。金色收成每份换 3 券，巨型收成翻倍、每份换 2 券，彩虹收成每份换 6 券。</p></details></aside></div><p class="gd-note" id="gd-note" role="status" aria-live="polite"></p></div>';
+ '<button type="button" class="gd-shed-toggle" aria-controls="gd-shed" aria-expanded="'+shedOpen+'">'+shedLabel()+'</button><aside class="gd-shed" id="gd-shed" data-open="'+shedOpen+'" '+(shedOpen?'':'inert')+' aria-label="园艺工具"><div class="gd-tabs" id="gd-tabs">'+tabButtons()+'</div><div id="gd-tools">'+toolsHTML()+'</div><details class="gd-rules"><summary>种子券从哪里来？</summary><p>心愿每盖一个章、挑战每添一颗星，各得一张。同一天做齐一道菜、一锅汤和一份甜品，还能得一张。</p><p>每天可给每畦浇一次水。金色收成每份换 3 券，巨型收成翻倍、每份换 2 券，彩虹收成每份换 6 券。</p></details></aside></div><p class="gd-note" id="gd-note" role="status" aria-live="polite"></p></div>';
  queueMicrotask(()=>mountMap(Date.now()));clearTimeout(timer);timer=setTimeout(tick,1000);return html;
 }
 function render(id,html){const el=document.getElementById(id);if(!el||el._gdContent===html)return;el.innerHTML=html;el._gdContent=html}
@@ -27502,8 +27668,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)endSeedDrag
 const ico='<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M11 21v-9m0 3C4 15 3 10 3 6c6 0 9 4 8 9Zm0-3c0-6 4-10 10-10 0 6-3 10-10 10Z"/></svg>';
 function link(home){load();return '<button type="button" class="'+(home?'tt-note tt-gd':'side-tab gd-tab')+'" data-do="nav" data-val="garden" data-gd="go">'+ico+'<span>菜园</span><i data-gd-count>'+badge()+'</i></button>'}
 function dispatch(b,point){
- const fromWallet=!!b.closest?.('.gd-wallet');
- sync();const {gd:a,id}=b.dataset;let idx=Number(b.dataset.i),reveal='';
+ const fromWallet=!!b.closest?.('.gd-wallet'),fromReceipt=!!b.closest?.('.next-stop');
+ sync();harvestNext=null;const {gd:a,id}=b.dataset;let idx=Number(b.dataset.i),reveal='';
  notice='';
  if(a==='bed'&&Number.isInteger(idx)&&idx>=0&&idx<6)selected=idx;
  else if(a==='tab'&&Object.hasOwn(tabs,id)){if(tab!==id)decor.selectNone();tab=id;}
@@ -27516,7 +27682,7 @@ function dispatch(b,point){
  save();refresh();badges();
  if(a==='visit'){const piece=document.querySelector('.gds-piece[data-piece="'+CSS.escape(id)+'"]');if(piece)window.KitchenGardenLife?.visit(piece)}
  if(reveal){window.KitchenGardenMap.navigate(reveal);document.querySelector('.gd-map-view')?.scrollIntoView({block:'nearest'});}
- if(fromWallet&&tab==='shop'){const target=document.querySelector('#gd-tabs [data-id="shop"]');target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});}
+ if((fromWallet&&tab==='shop')||(fromReceipt&&a==='tab')){setShed(true);const target=document.querySelector('#gd-tabs [aria-pressed="true"]');target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});}
  if(a==='pick'||(a==='tab'&&id==='seeds'))window.KitchenGardenMap?.navigate('beds');
  if(a==='choose'){const view=document.querySelector('.gd-map-view');view?.focus({preventScroll:true});view?.scrollIntoView({block:'nearest'});}
 }
@@ -27876,13 +28042,13 @@ const D=window.KitchenDesign, foods=D.ingredients;
 const labels={braise:'炖烧',stirfry:'快炒',steam:'清蒸',cold:'凉拌',soup:'煮汤'};
 const long={beef:90,brisket:90,pork:60,belly:60,ribs:60,lamb:70,lambribs:70,duck:60,wings:30,carrot:20,potato:20,lotus:25,pumpkin:20};
 const last=new Set(['bokchoy','napa','cabbage','spinach','lettuce','shrimp','prawn','chicken','egg']);
-const parts={beef:{braise:'牛腩或牛腱',stirfry:'里脊或牛柳'},pork:{braise:'五花或排骨',stirfry:'里脊'},chicken:{braise:'鸡腿',stirfry:'鸡胸'}};
+const parts={牛肉:{braise:'牛腩或牛腱',stirfry:'里脊或牛柳'},猪肉:{braise:'五花或排骨',stirfry:'里脊'},鸡肉:{braise:'鸡腿',stirfry:'鸡胸'}};
 const animal=i=>['meat','poultry'].includes(window.KitchenPantry.aisle(i.id));
 const thin=i=>animal(i)&&['strips','slices'].includes(i.cut);
 for(const [id,g] of Object.entries(foods)){
  if(g.category==='dessert')continue;
  g.tier=long[id]?'long':last.has(id)?'last':'mid';g.stewMinutes=long[id]|| (g.tier==='last'?2:12);
- if(parts[id])g.parts=parts[id];
+
  if((g.tier==='last'||animal({id}))&&!g.methods.some(m=>m.id==='poach'))g.methods.push({id:'poach',name:'最后滑熟'});
  if(!g.methods.some(m=>['stir','pan','sear'].includes(m.id)))g.methods.push({id:'stir',name:'快炒'});
  if(id==='lamb'&&!g.cuts.some(c=>c.id==='cubes'))g.cuts.push({...foods.beef.cuts.find(c=>c.id==='cubes'),shape:'羊肉块'});
@@ -27891,6 +28057,10 @@ for(const [id,g] of Object.entries(foods)){
  }
 }
 const foodName=i=>i.part||foods[i.id].name;
+function partHint(i,t){
+ const name=foodName(i),part=parts[name]?.[t==='soup'?'braise':t];
+ return part ? name+'可选'+part : '';
+}
 const pick=(options,...ids)=>ids.find(k=>options.some(o=>o.id===k))||options[0].id;
 function defaultFor(d){return d.vessel==='pot'?'soup':d.items.some(i=>foods[i.id].tier==='long')?'braise':'stirfry';}
 function apply(d,t,items=d.items){
@@ -27900,7 +28070,7 @@ function apply(d,t,items=d.items){
  for(const i of items){
   const g=foods[i.id],wet=t==='braise'||t==='soup';
   if(wet){
-   if(t==='braise'&&i.id==='chicken'&&!i.part)i.part='鸡腿';
+
    const breast=i.id==='chicken'&&i.part!=='鸡腿';
    i.cut=i.id==='tomato'?pick(g.cuts,'wedges','cubes'):breast?pick(g.cuts,'slices'):pick(g.cuts,'cubes','segments','wedges','pieces','separate','slabs');
    i.method=(g.tier==='last'&&i.part!=='鸡腿'||thin(i))?pick(g.methods,'poach'):pick(g.methods,'simmer');
@@ -28058,7 +28228,7 @@ D.makePlan=(d={},n=2)=>{
  if(p.sourceMeasured&&d.items.some(i=>i.amount))p.measureNote='以原文为基准，已按案板调整用量。';
  return window.KitchenKnowledge.decorate(d,p);
 };
-window.KitchenTechnique={labels,apply,defaultFor,detect,imported,measures,warning,foodName};
+window.KitchenTechnique={labels,apply,defaultFor,detect,imported,measures,warning,foodName,partHint};
 })();
 
 ;
@@ -28227,12 +28397,29 @@ function mealReadyRows(plannedIds=null){
   slots--;return true;
  }).slice(0,Math.max(0,8-state.table.dishes.length));
 }
+function servingCue(dish){
+ if(isDessert(dish))return 'serve';
+ const vessel=vesselOf(dish);
+ if(vessel==='cup')return window.KitchenVessel.cupState(dish).hot?'drink-warm':'drink-cold';
+ return vessel==='pot'?'soup-simmer':'dish-sizzle';
+}
+let stagedSoundId=null;
+function soundForStagedRow(row){
+ // A batch import is a single landing. Read the committed row after any rollback.
+ if(stagedSoundId)return;
+ stagedSoundId=row.id;
+ queueMicrotask(()=>{
+  const entry=state.pastry.tray.find(r=>r.id===stagedSoundId);
+  stagedSoundId=null;
+  if(entry)window.KitchenSound?.play(servingCue(entry.dish));
+ });
+}
 let trayLanding=0;
 function waitForMeal(dish,options={}){
  if(isDessert(dish)&&!dessertRoom())return false;
  if(!roomAvailable()||!dish?.items?.length)return false;
  const added=Pastry.stage(cleanDish(dish),options);
- if(added){trayLanding=performance.now()+600;if(state.trayCollapsed)state.trayCollapsed=false;}
+ if(added){soundForStagedRow(state.pastry.tray.at(-1));trayLanding=performance.now()+600;if(state.trayCollapsed)state.trayCollapsed=false;}
  return added;
 }
 document.addEventListener('keydown',e=>{
@@ -28261,7 +28448,7 @@ function startMeal(confirmed=false,plannedIds=null){
  }
  if(rows.some(r=>r.id===state.editTray)){state.editing=state.table.dishes.length-count+rows.findIndex(r=>r.id===state.editTray);state.editTray=null;}
  if(rows.some(r=>r.id===state.pastry.edit)){const row=rows.find(r=>r.id===state.pastry.edit);state.pastry.edit=row.dish.sweetId||null;}
- saveMealRecord();Pastry.clearHistory();closeDialog();storeDraft();window.KitchenSound?.play('serve');servedAt=Date.now();go('table');
+ saveMealRecord();Pastry.clearHistory();closeDialog();storeDraft();window.KitchenSound?.play(servingCue(rows[0].dish));servedAt=Date.now();go('table');
  withUndo('本次端上 '+count+' 道，桌上共 '+state.table.dishes.length+' 道。已记入日记',prev,returnView,entries);return true;
 }
 function snapshot(){return structuredClone(state)}
@@ -28299,17 +28486,16 @@ function selectedAttrs(on){return `aria-pressed="${!!on}"`}
 function personPicker(number=nPeople()){return `<div class="people-pick"><span>做几人份</span>${button('people',icon('minus',14),-1,'round',number===1?'disabled aria-label="减少人数"':'aria-label="减少人数"')}<b>${number} 人</b>${button('people',icon('plus',14),1,'round',number===6?'disabled aria-label="增加人数"':'aria-label="增加人数"')}</div>`}
 function heading(name,desc,right=''){return `<header class="page-heading"><div><h1 tabindex="-1">${name}</h1>${desc?`<p>${desc}</p>`:''}</div>${right}</header>`}
 function topbar(){
- // 主线只有两步：案板 → 餐桌。经验库和收藏册是随时可以翻的“书架”，放在右边。
  const items=state.draft.items.length,dishes=state.table.dishes.length;
  const done={board:dishes>0,table:false};
- const sub={plan:state.pastry.tray.length+' 道待做',board:items?'已选 '+items+' 样':'切、做、调味',table:dishes?dishes+' 道菜':'摆一桌'};
+ const sub={plan:state.pastry.tray.length+' 道待做',board:items?'正在配菜':'挑选食材',table:dishes?dishes+' 道菜':'摆一桌'};
  const step=(key,n,name)=>{const here=view===key||(key==='board'&&['choose','zhcook'].includes(view))||(key==='table'&&view==='gift');return '<li>'+button('nav','<i aria-hidden="true">'+(done[key]&&!here?icon('check',13):n)+'</i><span><b>'+name+'</b><small>'+sub[key]+'</small></span>',key,'step-tab'+(done[key]?' is-done':''),here?'aria-current="step"':'')+'</li>'};
  const side=(key,name,i)=>button('nav',icon(i,17)+'<span>'+name+'</span>',key,'side-tab',view===key?'aria-current="page"':'');
- const primary=side('diy','看山挑战','pan')+side('garden','菜园','basket')+side('diary','日记','pen');
- const chatHere=['board','sweet','diy'].includes(view);
- const chatButton=chatHere?button('chat','<img src="assets/chef-face.webp" alt="">','','mast-chat','aria-label="和看山聊天" aria-controls="pet-chat"'):'';
- const menu='<details class="mast-menu"><summary aria-label="厨房菜单"><img src="assets/chef-face.webp" alt="厨房菜单"><span class="menu-symbol" aria-hidden="true">☰</span></summary><div class="mast-menu-list"><div class="mast-compact-links">'+primary+'</div>'+side('book','收藏册','book')+side('knowledge','经验库','spark')+'<button type="button" data-guide="tours">新手指引</button>'+(window.KitchenMusic?.button()||'')+(window.KitchenSound?.button()||'')+'<details><summary>设置</summary>'+button('clearHistory','清空本机游玩记录','','text-btn')+'</details></div></details>';
- return `<header class="mast"><div class="mast-in">${button('nav','<span class="brand-pot">'+icon('pan',27)+'</span><b>一起厨房</b>','kitchen','brand','aria-label="一起厨房，回到主页"')}<nav class="mainline" aria-label="做一顿饭的三步"><ol>${step('board',1,'案板')}${step('plan',2,'本餐计划')}${step('table',3,'餐桌')}</ol></nav><nav class="mast-side" aria-label="厨房入口">${primary}${chatButton}${menu}</nav></div></header>`;
+ const diary=side('diary','日记','pen');
+ const primary=side('diy','看山挑战','pan')+side('garden','菜园','leaf')+diary;
+ const chatButton=view==='garden'?'':button('chat','<img src="assets/chef-face.webp" alt=""><span>问看山</span>','','mast-chat','aria-label="问看山，打开聊天" aria-controls="pet-chat" aria-expanded="'+!!window.KitchenPet?.isOpen()+'"');
+ const menu='<details class="mast-menu"><summary aria-label="厨房菜单">'+icon('strips',17)+'<span>菜单</span></summary><div class="mast-menu-list"><div class="mast-compact-links">'+diary+'</div>'+side('book','收藏册','book')+side('knowledge','经验库','spark')+'<button type="button" data-guide="tours">'+icon('book',17)+'新手指引</button>'+(window.KitchenMusic?.button()||'')+(window.KitchenSound?.button()||'')+'<details class="mast-settings"><summary>'+icon('rotate',17)+'<span>游玩记录</span></summary>'+button('clearHistory','清空本机游玩记录','','text-btn')+'</details></div></details>';
+ return `<header class="mast"><div class="mast-in">${button('nav','<span class="brand-pot">'+icon('pan',27)+'</span><b>一起厨房</b>','kitchen','brand','aria-label="一起厨房，回到主页"')}<nav class="mainline" aria-label="做一顿饭的三步"><ol>${step('board',1,'案板')}${step('plan',2,'本餐计划')}${step('table',3,'餐桌')}</ol></nav><nav class="mast-side" aria-label="厨房入口">${primary}${chatButton}</nav>${menu}</div></header>`;
 }
 const noteQuestions={
  steamedEggplant:'茄条先蒸，口感会怎样？',softEggplant:'想少放油，茄子可以怎么处理？',leafOrder:'菜梗和叶子要一起下锅吗？',blanch:'这把青菜适合白灼吗？',
@@ -28431,10 +28617,16 @@ function pantry(){
   return button(forOven?'bakeMaterial':forSweet?'sweetToggle':'ingredient',`<img src="${esc(window.KitchenPantry.image(id))}" alt=""><b>${esc(food.name)}</b>${window.KitchenGarden?.has?.(id)?'<em class="home-grown" title="菜园里自己种的">自家种</em>':''}<i>${icon(on?'check':'plus',12)}</i>`,id,'ingredient'+(active===id?' editing':''),`${selectedAttrs(on)} data-name="${esc(names(id))}" ${q&&!names(id).includes(q)?'hidden':''} ${oven&&d.bake.stage!=='weigh'?'disabled':''} aria-label="${esc(food.name)}"`);
  }).join('');
 
- const picked=d.items.map(i=>button('editIngredient',`<img alt="" src="${esc(window.KitchenPantry.image(i.id))}"><span>${esc(ingredients[i.id].name)}</span>`,i.id,'board-picked-chip',selectedAttrs(active===i.id))).join('');
+ const picked=d.items.map(i=>{
+  const name=esc(ingredients[i.id].name);
+  const edit=button('editIngredient',`<img alt="" src="${esc(window.KitchenPantry.image(i.id))}"><span>${name}</span>`,i.id,'board-picked-chip',selectedAttrs(active===i.id));
+  const removeAction=oven?'bakeMaterial':sweet?'sweetToggle':'removeItem';
+  const remove=button(removeAction,'<span aria-hidden="true">×</span>',i.id,'picked-remove',`aria-label="移除${name}" ${oven&&d.bake.stage!=='weigh'?'disabled':''}`);
+  return '<span class="picked-pill">'+edit+remove+'</span>';
+ }).join('');
  return `<section class="pantry board-shelf" data-board-shelf aria-label="食材篮"><header class="card-top"><h2>${icon('basket',20)} 食材篮</h2><label class="pantry-search"><span class="visually-hidden">找食材</span><input type="search" id="pantry-search" value="${esc(q)}" placeholder="找食材，比如豆角" autocomplete="off"></label></header>
  <div class="filter-tabs" role="group" aria-label="食材小类">${oven?button('vessel','返回普通食材','plate','filter-chip')+button('vessel','冷拌甜品','dessert','filter-chip'):tabs('pantryGroup',groups,pantryGroup)}</div><div class="ingredient-grid" data-keep-scroll="pantry">${cards}</div><p class="pantry-none" ${q&&!filtered.some(id=>names(id).includes(q))?'':'hidden'}>没有找到这种食材。</p>
- <i class="shelf-sentinel" aria-hidden="true"></i><div class="board-picked" aria-label="已选食材"><strong>已选 ${d.items.length} 种</strong>${picked||'<span class="board-empty-selection">点食材加入案板</span>'}</div></section>`;
+ <i class="shelf-sentinel" aria-hidden="true"></i><div class="board-picked" aria-label="已选食材">${picked?`<strong>${d.items.length} 种食材</strong>${picked}`:'<span class="board-empty-selection">点食材加入案板</span>'}</div></section>`;
 }
 function flavorChoices(d){
  const preset=controlAmounts({...d,seasonings:{}},2),now=controlAmounts(d,2),custom=Object.keys(d.seasonings||{}).some(k=>(now[k]||0)!==(preset[k]||0));
@@ -28689,7 +28881,7 @@ async function askFor(text,mode='ask'){
  const field=document.querySelector('#ask-query');if(field)field.value='';
  const proposal=view==='sweet'?draft:window.KitchenAsk.followupDraft(draft,previous,asked);
  const options=[];
- if(view==='board'&&mode==='ask'){const seed=planFromEmptyBoard(asked,draft,people);if(seed)options.push(seed);}
+ if(view!=='sweet'&&mode==='ask'){const seed=planFromEmptyBoard(asked,draft,people);if(seed)options.push(seed);}
  const supported=view!=='sweet' && mode!=='zhihu' && !Sweet.active(proposal) && !proposal.bake && !proposal.baking && proposal.items.length &&
   proposal.items.every(i=>ingredients[i.id] && ingredients[i.id].category!=='dessert');
  if(supported){
@@ -28707,7 +28899,7 @@ async function askFor(text,mode='ask'){
  try{answer=await window.KitchenAI.consult({signal:agentController.signal,text:asked,draft,people,choices:options,mode,onProgress:stage=>{if(agentRequest===request && askResult?.key===key){askResult.stage=stage;P.renderAsk()}},currentPlan:draft.items.length?makePlan(draft,people):null});}
  catch(error){if(request!==agentRequest||error?.name==='AbortError')return;throw error;}
  finally{if(request===agentRequest){agentController=null;window.KitchenSound?.thinking?.(false,'pet-ask')}}
- if(request!==agentRequest||key!==askKey()||!['board','sweet'].includes(view))return;
+ if(request!==agentRequest||key!==askKey())return;
  window.KitchenAI.rememberTurn(asked,answer);
  askResult={key,proposal,question:asked,result:answer.recipe?{...answer.recipe,agent:true,reply:''}:null};
  if(askText===asked)askText='';P.agentReply(answer);P.renderAsk();
@@ -28723,7 +28915,8 @@ function applyAskedDish(reuse){
   for(const i of d.items)if(amounts.get(i.id)!==undefined)i.amount=amounts.get(i.id);
  }
  state.draft=d;state.draftMemo=null;adjustedSpice='';askResult=null;
- updateDraft();receipt(prior?'已放回旧做法，可继续改':'已用看山推荐的做法',prev);
+ if(view==='board'||view==='sweet')updateDraft();else{storeDraft();go('board')}
+ receipt(prior?'已放回旧做法，可继续改':'已用看山推荐的做法',prev);
 }
 function matchingIdeas(){
  return window.DishNotebook.matches(suggestions,working());
@@ -28805,7 +28998,25 @@ function schoolPanel(d){
  return '<details class="school-switch"><summary>'+copy.entryButton+'</summary><h3>'+copy.panelTitle+'</h3><p>这两版分别取自同一篇回答中的炒蛋和收汁技法。用量和用时由厨房换算。</p>'+Engine.schools.map(k=>{const ref=Engine.info(k),sep=k==='tomatoEgg';return '<article>'+sourceTag('verified')+'<blockquote>'+esc(ref.quote)+'</blockquote><a href="'+esc(ref.url)+'" target="_blank" rel="noopener noreferrer">'+esc(ref.author)+' · '+esc(ref.title)+'</a><p>'+copy.dimensions.order+' · '+(sep?'蛋块先盛出，再与番茄合锅':'先煨番茄，再炒蛋合锅')+'</p><p>'+sourceTag('kitchen')+' '+copy.dimensions.seasoning+' · '+(sep?'盐随蛋块调入':'番茄收汁时加糖，再尝咸淡')+'；'+copy.dimensions.texture+' · '+(sep?'分明的软蛋块':'浓稠的番茄汁裹住蛋块')+' · '+copy.dimensions.duration+' '+makePlan({...d,school:k},nPeople()).minutes+' 分钟（厨房估时）'+'</p>'+button('setSchool',copy.applyButton,k,'secondary',d.school===k?'disabled':'')+'</article>'}).join('')+'</details>';
 }
 function demoPage(){
- return heading(Copy.demo.routeTitle,'离线也可以体验。')+'<ol class="demo-route"><li>'+sourceTag('example')+'<h2>'+Copy.demo.steps[0]+'</h2><p>白灼上海青、番茄炒蛋、番茄牛腩汤。组合菜单由厨房编排。</p>'+button('demoMenu','加入两菜一汤，打开跟做','','primary')+button('demoSchool','对比番茄炒蛋的两种做法','','secondary')+'</li><li>'+Copy.demo.steps[1]+button('nav','去菜园','garden','secondary')+'</li><li>'+sourceTag('example')+Copy.demo.steps[2]+button('demoBlind',Copy.demo.blindGuessTitle,'','secondary')+'</li></ol>';
+ return `<div class="demo-itinerary">
+  <header class="route-heading"><h1 tabindex="-1">${esc(Copy.demo.routeTitle)}</h1><p>从两菜一汤开始，也可以挑感兴趣的一站。全程可离线体验。</p></header>
+  <ol class="demo-route" aria-label="三个体验站点">
+   <li class="route-stop route-kitchen">
+    <div class="route-art" aria-hidden="true"><img class="route-scene" src="assets/scenes/hearth-interior.webp" alt=""><img class="route-plate" src="assets/food/plates/tomato-egg.webp" alt=""></div>
+    <div class="route-copy"><small class="route-caption">第一站 · 本餐计划</small><h2>一起做两菜一汤</h2><p>先炖番茄牛腩汤，等汤时炒蛋、白灼上海青。试试三道菜并行跟做。</p>
+    <div class="route-actions">${button('demoMenu','跟做示例菜单','','primary')}${button('demoSchool','对比两种炒蛋做法','','text-btn')}</div></div>
+   </li>
+   <li class="route-stop route-harvest">
+    <div class="route-art" aria-hidden="true"><img class="route-scene" src="assets/scenes/garden-yard.webp" alt=""></div>
+    <div class="route-copy"><small class="route-caption">第二站 · 看山的菜园</small><h2>去院子里收菜</h2><p>看看哪块菜畦熟了。收成可以带回案板，小铺里还能给看山挑件配饰。</p>
+    <div class="route-actions">${button('nav','走进菜园','garden','secondary')}</div></div>
+   </li>
+   <li class="route-stop route-guess">
+    <div class="route-art" aria-hidden="true"><img class="route-pal" src="assets/challenge/reactions/taste.webp" alt=""><img class="route-beans" src="assets/diy-beans.webp" alt=""></div>
+    <div class="route-copy"><small class="route-caption">第三站 · 好友盲猜</small><h2>猜猜豆角里加了什么</h2><p>试一局蒜香烧豆角。挑出你觉得用过的调料，交给看山核对，只猜种类。</p>
+    <div class="route-actions">${button('demoBlind','挑战蒜香烧豆角','','secondary')}</div></div>
+   </li>
+  </ol></div>`;
 }
 function demoMenu(){
  const prev=snapshot(),dishes=[{...dishFromIds(['bokchoy'],'blanch'),name:'白灼上海青'}, {...dishFromIds(['tomato','egg'],'stir'),school:'tomatoEgg',name:'番茄炒蛋'}, {...dishFromIds(['tomato','brisket'],'simmer','pot'),demoSimmer:true,name:'番茄牛腩汤'}].filter(d=>!combinedRows().some(r=>dishName(r.dish)===d.name));
@@ -28839,11 +29050,12 @@ function boardSample(v){
 function preview(serveButton){
  const d=working(),empty=!d.items.length,v=vesselOf(d),example=empty?cleanDish(boardSample(v)):d,p=makePlan(example,nPeople());
  const name=empty&&v==='plate'?'蒜香茄条配上海青':p.name;
+ const partHints=empty?'':d.items.map(i=>window.KitchenTechnique.partHint(i,d.technique)).filter(Boolean).join('，');
  const graphic=empty&&v==='plate'?'<img class="inspiration-art" src="assets/diy-inspiration.webp" alt="案板上的长茄条、菜梗和菜叶，以及用它们做成的一盘菜">':bowl(example);
  const stylePills=empty?'':`<div class="style-pills" aria-label="成品图显示方式">${button('style','成品图','anime','',selectedAttrs(d.style!=='fun'))}${button('style','看山试吃','fun','',selectedAttrs(d.style==='fun')+' title="看山尝一口，用表情告诉你咸淡"')}</div>`;
  const noun=v==='pot'?(window.KitchenStew?.(d)?'这锅炖菜':'这锅汤'):v==='cup'?'这杯饮品':'这盘菜';
  return `<section class="preview-card vessel-${v}" data-taste="${previewTaste(example).taste}" data-doneness="${previewTaste(example).doneness}"><header class="preview-heading"><h2>${icon('plate',22)} ${empty?(v==='cup'?'饮品搭配':v==='pot'?'汤品搭配':'今日灵感菜'):noun+'的样子'}</h2>${v==='plate'?stylePills:''}</header><div class="art-window ${empty?'inspiration':'plated'}" data-art>${graphic}</div>
- <div class="preview-caption"><div><h3>${esc(name)}</h3><p>${empty?(v==='cup'?'南瓜和胡萝卜一起打成温饮。':v==='pot'?'番茄与豆腐同煮，等番茄软透再出锅。':'长条蒸软，菜梗和嫩叶分开炒。'):esc(v==='plate'&&!d.technique?d.items.map(i=>ingredients[i.id].name+' · '+ingredients[i.id].methods.find(m=>m.id===i.method).name).join(' ／ '):describeCuts(d))}</p>${!empty&&d.technique?'<p>'+d.items.filter(i=>ingredients[i.id].parts?.[d.technique==='soup'?'braise':d.technique]).map(i=>esc(ingredients[i.id].name)+'可选'+esc(ingredients[i.id].parts[d.technique==='soup'?'braise':d.technique])).join('，')+'</p>':''}${!empty&&p.sauce?`<p class="preview-time preview-sauce">配我的${esc(p.sauce.type)} · 备汁 ${p.sauce.ml} 毫升</p>`:''}${!empty&&p.minutes?`<p class="preview-time">${icon('rotate',13)} 大约 ${p.minutes} 分钟${p.water?' · 加水 '+p.water+' 毫升'+(d.technique==='braise'?'，收到约四成':''):''}${p.hot===true?' · 加热程序':p.hot===false?' · 冷打':''}</p>`:''}</div>${empty?'':button('renameDish',icon('pen',17),'','round','aria-label="给这道菜起名"')}</div>
+ <div class="preview-caption"><div><h3>${esc(name)}</h3><p>${empty?(v==='cup'?'南瓜和胡萝卜一起打成温饮。':v==='pot'?'番茄与豆腐同煮，等番茄软透再出锅。':'长条蒸软，菜梗和嫩叶分开炒。'):esc(v==='plate'&&!d.technique?d.items.map(i=>ingredients[i.id].name+' · '+ingredients[i.id].methods.find(m=>m.id===i.method).name).join(' ／ '):describeCuts(d))}</p>${partHints?'<p>'+esc(partHints)+'</p>':''}${!empty&&p.sauce?`<p class="preview-time preview-sauce">配我的${esc(p.sauce.type)} · 备汁 ${p.sauce.ml} 毫升</p>`:''}${!empty&&p.minutes?`<p class="preview-time">${icon('rotate',13)} 大约 ${p.minutes} 分钟${p.water?' · 加水 '+p.water+' 毫升'+(d.technique==='braise'?'，收到约四成':''):''}${p.hot===true?' · 加热程序':p.hot===false?' · 冷打':''}</p>`:''}</div>${empty?'':button('renameDish',icon('pen',17),'','round','aria-label="给这道菜起名"')}</div>
  ${!empty&&v==='plate'?`<div class="preview-sauce-slot">${sauceCard(d)}</div>`:''}
  ${empty?`<div class="preview-actions">${button('sample','拿这道试试 '+icon('arrow'),'', 'primary')}</div>`:`${p.warning?'<p class="source-caveat" role="status">看山试味 · '+esc(p.warning)+'</p>':''}<div class="preview-actions board-serving-actions">${serveButton}${button('recipe','看做法与用量','','secondary')}</div>`}
  ${!empty?`<div class="compare-line">${pinned?button('compare',icon('book',15)+' 和刚才那版比一比','','text-btn'):button('pin',icon('save',14)+' 留作对照','','text-btn')}<small title="${esc(paintingHint(d))}">AI 插画素材 · 随配方合成</small></div>`:''}</section>`;
@@ -28918,7 +29130,7 @@ function board(){
  const previewArt=sweet?Sweet.panel(d,nPeople(),editing,'preview')+serveButton:preview(serveButton);
  const side=has?previewArt+forWhomBar():
    '<div class="board-season">'+(season?'<b>看山</b><small class="board-calendar">'+esc(season.label)+'</small><p>'+esc(season.line)+'</p>':'')+'</div><div class="board-hot" data-kitchen-hot hidden></div>'+previewArt;
- return `<div class="compact-board board-v31"><header class="page-heading board-heading"><h1 tabindex="-1">${d.bake?'烤一炉甜点':'设计这'+noun}</h1>${vesselSwitch(d)}${personPicker()}</header>${banner}<div class="board-cols"><div class="board-main">${pantry()}<div class="board-links">${v==='dessert'?button('nav',icon('plate',16)+'回甜品台，选蛋糕、布丁、蛋挞','sweet','secondary sweet-back'):''}${dip}</div><div id="board-work-area" class="board-work-area" role="region" aria-label="制作案板">${work}</div></div><aside class="board-side" aria-label="成品">${side}</aside></div></div>`;
+ return `<div class="compact-board board-v31"><header class="page-heading board-heading"><h1 tabindex="-1">${d.bake?'烤一炉甜点':'设计这'+noun}</h1>${vesselSwitch(d)}${personPicker()}</header>${banner}${!has&&state.pastry.tray.length?window.KitchenNext.to('ready'):''}<div class="board-cols"><div class="board-main">${pantry()}<div class="board-links">${v==='dessert'?button('nav',icon('plate',16)+'回甜品台，选蛋糕、布丁、蛋挞','sweet','secondary sweet-back'):''}${dip}</div><div id="board-work-area" class="board-work-area" role="region" aria-label="制作案板">${work}</div></div><aside class="board-side" aria-label="成品">${side}</aside></div></div>`;
 }
 function applyFridgePlan(mode){
  if(!fridgePlan)return;
@@ -29002,7 +29214,7 @@ function zhihuRow(){
  return (window.KitchenZhihu?.findForm?.(working())||'')+`<section class="zh-add"><label for="zh-link"><b>粘贴知乎回答或文章链接</b><small>${full?'这桌已放满 8 道，可去餐桌移走一道再添加。':'可连同菜名和原文步骤一起粘贴。看山会先展示来源和做法，确认后放进备菜台。'}</small></label><div class="zh-row"><textarea id="zh-link" rows="2" maxlength="10000" autocomplete="off" placeholder="粘贴知乎链接，也可附上菜谱原文" ${full?'disabled':''}>${esc(zhihuDraftText)}</textarea>${button('zhihuAdd','预览这道菜','','primary',full?'disabled':'')}</div></section>`;
 }
 function zhihuCookingPage(){
- return '<section class="import-only">'+heading('从知乎导入','先预览来源和做法，一篇有几道可以逐道勾选。陌生链接可补贴菜名或正文。')+zhihuRow()+'</section>';
+ return '<section class="import-only">'+heading('从知乎导入','先预览来源和做法，一篇有几道可以逐道勾选。陌生链接可补贴菜名或正文。')+zhihuRow()+(state.pastry.tray.some(r=>r.dish.source)?window.KitchenNext.to('ready'):'')+'</section>';
 }
 function isHot(d){if(d.sweet)return false;if(d.bake)return !['crepe','yogurt'].includes(d.bake.id);return vesselOf(d)==='pot'||vesselOf(d)==='cup'&&window.KitchenVessel.cupState(d).hot||vesselOf(d)==='plate'&&d.items.some(i=>i.method!=='cold');}
 const dishFromIds=(ids,method,vessel='plate')=>({vessel,items:ids.map(id=>{const g=ingredients[id];return {id,cut:g.cuts[0].id,method:g.methods.find(m=>m.id===method)?.id||g.methods[0].id,prep:'none'};})});
@@ -29152,7 +29364,7 @@ function planPage(){
  }
  const past=served.length?'<section class="plan-box"><h2>已上桌 · '+served.length+' 道</h2>'+(shopping?ingredientReview(served):stepsReview(served))+'</section>':'';
  const empty=tray.length||served.length?'':'<section class="plan-box"><p>备菜台还空着。先加一道菜，就能在这里看清单和做法。</p>'+button('nav','去选菜','choose','primary')+'</section>';
- return '<div class="plan-view">'+intro+tabs+(window.KitchenLocalSession.durable?'':'<p>当前浏览器仅能在本次打开期间保留计划。</p>')+active+past+empty+'</div>';
+ return '<div class="plan-view">'+intro+tabs+(!tray.length&&served.length?window.KitchenNext.to('cooked'):'')+(window.KitchenLocalSession.durable?'':'<p>当前浏览器仅能在本次打开期间保留计划。</p>')+active+past+empty+'</div>';
 }
 document.addEventListener('meal-console-closed',()=>{if(view==='plan')paint();});
 
@@ -29170,7 +29382,7 @@ function tablePage(giftMode=false){
  const pair=giftMode?null:tablePair();
  return heading(giftMode?'朋友请你看菜单':'我的餐桌',giftMode?'点开任意一道菜，看看对方怎么切、怎么做。':'点盘子看做法，也可以把它拿回案板再改。',giftMode?`<span class="person-label">${t.people} 人份</span>`:personPicker())+
  `${giftMode?button('shopping','查看这桌用料','','secondary'):button('nav','回看本餐计划','plan','secondary')}<section class="table-paper"><header class="table-mast"><div><small>${giftMode?'朋友的菜单':'今晚的菜单'} · ${t.people} 人 / ${t.dishes.length} 道</small><h2>${esc(t.name)} ${giftMode?'':button('tableName',icon('pen',16),'','round','aria-label="给餐桌起名"')}</h2></div>${giftMode?'<div class="gift-paths">'+button('adopt','拿这桌改一版 '+icon('arrow'),'','primary')+button('nav','从我自己的食材开始','board','secondary')+'</div>':button('addAnother',icon('plus')+' 回案板加一道','','secondary',t.dishes.length>=8?'disabled':'')}</header>
- ${roundTable(t,giftMode)}<h3 class="table-list-title">这桌的菜</h3><div class="table-grid">${t.dishes.map((d,i)=>tableDish(d,i,t.people,giftMode)).join('')}</div></section>
+ ${roundTable(t,giftMode)}${giftMode?'':window.KitchenNext.to('served')}<h3 class="table-list-title">这桌的菜</h3><div class="table-grid">${t.dishes.map((d,i)=>tableDish(d,i,t.people,giftMode)).join('')}</div></section>
  ${window.KitchenTableSummary.render(t,{served:!giftMode,recommendation:pair?.why,getTaste:d=>getAdvice(d,t.people,'').taste,line:summaryLine,groceryCount:tableGroceries(t).filter(r=>!pantryStaples.includes(r.name)).length})}
  ${pair?`<section class="pairing"><img src="assets/chef-face.webp" alt=""><div><strong>看山配下一道</strong><p>${esc(pair.why)}</p>${sourceLink(makePlan(pair.dish,t.people).tips[0]?.source)}</div>${button('pair','放上案板 '+icon('arrow',15),'','secondary')}</section>`:''}
  <div class="table-bottom">${prepLink}<div class="table-tools" role="group" aria-label="菜单操作">${window.KitchenZhihu?button('zhihuShare',icon('share')+' 分享到知乎','','secondary'):''}${giftMode?'':button('saveTable',icon('save')+' 收藏这桌','','secondary')+button('share','分享菜单','','secondary')}${button('poster','下载整桌图','','secondary')}${giftMode?'':button('newTable','另开一桌','','secondary')}</div></div>`;
@@ -29197,6 +29409,7 @@ function syncBoardLayout(){
  main?.querySelector('.shelf-dock')?.remove();
  // Keep the full basket in normal flow. Only the zero-height dock changes visibility.
  const dock=shelf && document.createElement('div');
+ let updateShelf;
  if(dock){
   dock.className='shelf-dock';
   dock.innerHTML='<section class="pantry board-shelf is-stuck" aria-label="食材篮快捷栏"><div class="card-top"><button type="button" class="shelf-find" aria-label="回到食材篮搜索">'+(pantryQuery?esc(pantryQuery):'找食材<span class="shelf-find-example">，比如豆角</span>')+'</button></div>'+shelf.querySelector('.board-picked').outerHTML+'</section>';
@@ -29205,18 +29418,20 @@ function syncBoardLayout(){
   dock.querySelector('.shelf-find').onclick=()=>{
    const input=shelf.querySelector('input');
    shelf.scrollIntoView({block:'start',behavior:'instant'});
+   updateShelf();
    input.focus({preventScroll:true});
   };
   const marker=shelf.querySelector('.shelf-sentinel');
   const scroller=getComputedStyle(main).overflowY==='auto'?main:null;
-  const reveal=()=>{
+  updateShelf=()=>{
    const pinned=marker.getBoundingClientRect().bottom<=(scroller?.getBoundingClientRect().top||0);
    dock.inert=!pinned;
+   shelf.inert=pinned;
    dock.classList.toggle('is-visible',pinned);
   };
-  shelfObserver=new IntersectionObserver(reveal,{root:scroller});
+  shelfObserver=new IntersectionObserver(updateShelf,{root:scroller});
   shelfObserver.observe(marker);
-  reveal();
+  shelfObserver.observe(shelf);
  }
  const noticeBar=document.getElementById('studio-notice');
  const size=()=>{
@@ -29231,7 +29446,11 @@ function syncBoardLayout(){
   const top=tray && !tray.classList.contains('is-folded')?Math.min(handleTop,tray.getBoundingClientRect().top):handleTop;
   const height=tray?Math.max(0,innerHeight-top):0;
   document.documentElement.style.setProperty('--live-tray-height',height+'px');
-  if(dock)dock.style.setProperty('--shelf-width',shelf.getBoundingClientRect().width+'px');
+  if(dock){
+   dock.style.setProperty('--shelf-width',shelf.getBoundingClientRect().width+'px');
+   shelf.style.setProperty('--shelf-dock-height',dock.firstElementChild.offsetHeight+'px');
+   updateShelf();
+  }
  };
  size();
  layoutObserver=new ResizeObserver(size);
@@ -29285,7 +29504,7 @@ function paint(focusMain=false,modeSwitch=false){
  }
  if(demoRoute&&['board','garden','plan','table','diy'].includes(view)){
  const next=view==='garden'?button('demoBlind','下一站 · 好友盲猜','','secondary'):['board','table','plan'].includes(view)?button('nav','下一站 · 收菜换装','garden','secondary'):'';
- root.querySelector('main').insertAdjacentHTML('beforeend','<nav aria-label="快速体验路线">'+button('nav',Copy.demo.routeTitle,'demo','text-btn')+next+button('exitDemo','结束路线','','text-btn')+'</nav>');
+ root.querySelector('main').insertAdjacentHTML('beforeend','<nav class="route-continue" aria-label="快速体验路线">'+button('nav',Copy.demo.routeTitle,'demo','text-btn')+next+button('exitDemo','结束路线','','text-btn')+'</nav>');
  }
  const landed=root.querySelector('.tray-bar'),remaining=trayLanding-performance.now();
  if(landed&&remaining>0){landed.classList.add('is-landed');setTimeout(()=>landed.classList.remove('is-landed'),remaining)}
@@ -29310,7 +29529,7 @@ function pathChanged(modeSwitch=false){
  clearTimeout(expiry);undo=null;document.querySelector('#studio-notice')?.classList.remove('visible');
  const next=currentView();if(next!==view){
   noteIndex=0;noteOpen=false;
-  if(view==='board'||view==='sweet'){cancelAsk()}
+  cancelAsk();window.KitchenPet?.closeChat(false);
  }
  view=next;paint(true,modeSwitch===true);window.KitchenPet?.resetDock?.();
 }
@@ -29334,7 +29553,7 @@ function serveShowcase(){
  if(additions.length>roomAvailable()){notice('试这份菜单需要 '+additions.length+' 个空位，请先腾个位置。');return;}
  if(!combinedRows().length){state.table.name=sample.name;state.table.people=sample.people;}
  for(const dish of additions)waitForMeal(dish);
- Pastry.clearHistory();window.KitchenSound?.play('serve');storeDraft();go('zhcook');
+ Pastry.clearHistory();storeDraft();go('zhcook');
  withUndo('示范菜已放在备菜台，可以逐道看做法。',previous,'zhcook');
 }
 function showTitle(intro){
@@ -29554,7 +29773,7 @@ function serve(){
  const slot=boardSlot(d);closeDialog();delete state.boards[slot];restoreBoard(slot);
  Pastry.clearHistory();storeDraft();go('board');
  const index=tableIndex!==null?tableIndex:waiting?state.table.dishes.length+state.pastry.tray.indexOf(waiting):combinedRows().length-1;
- flyToTray(index,from);window.KitchenSound?.play('serve');
+ flyToTray(index,from);
  withUndo(updated?'「'+dishName(dish)+'」已更新':'「'+dishName(dish)+'」已放进备菜台',old,'board');
 }
 // v29：知乎链接摆一道。认出来就直接摆上桌（能撤销），认不出就说清楚差什么
@@ -29579,7 +29798,7 @@ function addFromZhihu(text){
   const key=d=>JSON.stringify([d.source.url,d.source.dishName||d.name]);
   const imported=new Set(dishes.map(key));
   state.sourceRecipes=[...structuredClone(dishes),...state.sourceRecipes.filter(d=>!imported.has(key(d)))].slice(0,120);
-  Pastry.clearHistory();window.KitchenSound?.play('serve');
+  Pastry.clearHistory();
   if(zhihuDraftText.trim()===raw)zhihuDraftText='';
   storeDraft();if(['zhcook','table','board'].includes(view))paint();else go('zhcook');
   withUndo((dishes.length===1?'「'+dishes[0].name+'」':'所选 '+dishes.length+' 道菜')+'已放进备菜台',prev,returnView);
@@ -29652,7 +29871,7 @@ let petEvent=null,petView='',servedAt=0,offeredMemory='';
 
 function petCtx(){
  const d=askDish();
- return {onBoard:view==='board',people:nPeople(),table:{...state.table,dishes:combinedRows().map(r=>r.dish)},editing:state.editTray!==null?state.table.dishes.length+state.pastry.tray.findIndex(r=>r.id===state.editTray):state.editing,profile:window.KitchenNeeds.profile(d),
+ return {room:view,onBoard:view==='board',people:nPeople(),table:{...state.table,dishes:combinedRows().map(r=>r.dish)},editing:state.editTray!==null?state.table.dishes.length+state.pastry.tray.findIndex(r=>r.id===state.editTray):state.editing,profile:window.KitchenNeeds.profile(d),
   taste:()=>{try{return vesselOf(d)==='plate'&&!Sweet.active(d)?getAdvice(d,nPeople(),'').taste:null}catch{return null}}};
 }
 function petSync(event){
@@ -29848,14 +30067,37 @@ function slipAction(action){
  return {message,hint:Tech.warning(d)||(priorWarning?'原切法提醒：'+priorWarning:'')};
 }
 window.KitchenPet.configure({
- apply:applyPatch,dish:askDish,ctx:petCtx,slipModel,slipAction,ask:text=>{if(view!=='sweet'&&view!=='board')go('board');askFor(text)},askResponse:petAskResponse,
+ apply:applyPatch,dish:askDish,ctx:petCtx,slipModel,slipAction,ask:askFor,askResponse:petAskResponse,
  status:()=>window.KitchenAI.agentMode()==='model'?'在线模型 · 可查知乎经验':window.KitchenAI.agentMode()==='local'||!window.KitchenAI.agentEndpoint()?'本地资料模式 · 可查知乎经验':'可查知乎经验、结合案板回答',
  needsChanged:()=>{askResult=null;paint()}
 });
+document.addEventListener('keydown',e=>{
+ const menu=root.querySelector('.mast-menu[open]');
+ if(e.key==='Escape'&&menu){menu.open=false;menu.querySelector('summary').focus({preventScroll:true});e.preventDefault()}
+});
 document.addEventListener('click',async e=>{
+ const menu=root.querySelector('.mast-menu[open]');
+ if(menu&&(!menu.contains(e.target)||e.target.closest('[data-guide]')))menu.open=false;
  if(e.target.closest('.skip')){e.preventDefault();root.querySelector('#main-content')?.focus();return}
  const b=e.target.closest('button[data-do]');if(!b||b.disabled)return;
- if(b.matches('.mast-chat')){window.KitchenPet.openChat(false);return}
+ if(b.matches('.mast-chat')){window.KitchenPet.openChat(false,b);return}
+ if(b.matches('.picked-remove')){
+  const list=b.closest('.board-picked');
+  const index=Array.from(list.querySelectorAll('.picked-remove')).indexOf(b),offset=list.scrollLeft;
+  queueMicrotask(()=>{
+   const shelf=root.querySelector('.shelf-dock.is-visible .board-shelf')||root.querySelector('[data-board-shelf]');
+   const row=shelf?.querySelector('.board-picked');if(!row)return;
+   row.scrollLeft=offset;
+   if(e.detail!==0)return;
+   const buttons=row.querySelectorAll('.picked-remove');
+   const next=buttons[Math.min(index,buttons.length-1)]||shelf.querySelector('.shelf-find,#pantry-search');
+   next?.focus({preventScroll:true});
+   if(buttons.length && next){
+    const box=next.getBoundingClientRect(),limit=row.getBoundingClientRect();
+    row.scrollLeft+=Math.min(0,box.left-limit.left)+Math.max(0,box.right-limit.right);
+   }
+  });
+ }
  const a=b.dataset.do,v=b.dataset.val,d=working(),item=currentItem();petEvent={a,v};
  if(a==='bakeMaterial'||a==='bakePick'){
   const isMaterial=a==='bakeMaterial';

@@ -167,10 +167,10 @@ function walkTo(x, done) {
   place(x, ms);
   later(ms, () => { clearInterval(walkTimer); el.classList.remove('is-walking'); face = 1; el.querySelector('.dine-actor').style.setProperty('--face', 1); frame('turn'); later(150, () => { frame('front'); done?.(); }); });
 }
-function say(text, ms = 2600, extra = '') {
+function say(text, ms = 2600, mood = 'normal') {
   const b = el.querySelector('.dine-say'); if (!b) return;
-  if (onScreen && !document.hidden) window.KitchenSound?.speak?.(text);
-  b.innerHTML = esc(text) + extra; b.hidden = false; b.style.left = pos + '%';
+  if (onScreen && !document.hidden) window.KitchenSound?.voice?.(mood);
+  b.textContent = text; b.hidden = false; b.style.left = pos + '%';
   b.classList.remove('is-in'); void b.offsetWidth; b.classList.add('is-in');
   clearTimeout(say.t); say.t = setTimeout(() => { b.hidden = true; }, ms);
 }
@@ -213,7 +213,8 @@ function react(it) {
   if (it.kind === 'spicy') diningSound('spicy');
   setFx(r.fx); pop(r.sound, '#753759');
   let t = 0; for (const [p, ms] of r.poses) { later(t, () => frame(p)); t += ms; }
-  say(it.warning||lines[(round + it.i) % lines.length], Math.max(2400, t));
+  const mood=it.warning||['spicy','sour','salty','strong'].includes(it.kind)?'sad':'happy';
+  say(it.warning||lines[(round + it.i) % lines.length], Math.max(2400, t),mood);
   tasted.add(it.i); el.querySelector(`.dine-plate[data-val="${it.i}"]`)?.classList.add('is-tasted');
   return t;
 }

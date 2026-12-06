@@ -305,7 +305,7 @@ function mapPage(){
  <section role="tabpanel" ${challengeTab==='friend'?'':'hidden'}>${sharedCard()}
  ${btn('friendEdit','为朋友设计关卡<small>挑几样食材，写一张单子发给朋友</small>','','secondary friend-entry')}
  <details class="diy-import"><summary>打开朋友的挑战码<small>粘贴朋友发来的码，直接开做</small></summary><form><label for="diy-share-input">粘贴挑战码或分享链接</label><div><input id="diy-share-input" autocapitalize="off" autocomplete="off" spellcheck="false" required placeholder="#diy=…"><button class="secondary" type="submit">打开</button></div><p role="status" aria-live="polite"></p></form></details>
- <span class="src-tag" data-src="example">示例</span>${btn('diyBlindExample','预置盲猜 · 蒜香烧豆角','','secondary')}</section><section role="tabpanel" ${challengeTab==='wish'?'':'hidden'}>${window.KitchenGuide.wishHTML()}</section><section role="tabpanel" ${challengeTab==='order'?'':'hidden'}>${dailyCard()}${window.KitchenSweetPlay?.orders()||''}
+ <span class="src-tag" data-src="example">示例</span>${btn('diyBlindExample','预置盲猜 · 蒜香烧豆角','','secondary')}</section><section role="tabpanel" ${challengeTab==='wish'?'':'hidden'}>${window.KitchenGuide.wishHTML()}</section><section role="tabpanel" ${challengeTab==='order'?'':'hidden'}>${dailyCard()}
  <div class="diy-chapters">${L.chapters.map(ch=>{const got=chapterStars(ch.id),all=L.levels.filter(l=>l.ch===ch.id).length*3;
   return `<section class="diy-rail diy-chapter" aria-labelledby="ch-${ch.id}"><header class="rail-head"><div><h2 id="ch-${ch.id}">${esc(ch.name)}</h2><p>${esc(ch.intro)}</p></div><span class="rail-count" aria-label="本章 ${got} 颗星，共 ${all} 颗">★ ${got} ／ ${all}</span></header>
   <ol class="diy-tickets">${L.levels.filter(l=>l.ch===ch.id).map(l=>ticket(l,nx)).join('')}</ol></section>`}).join('')}
@@ -502,8 +502,8 @@ function showComparison(r){
  if(!previewOwn)storeFriendBest();
  save();
  const box=ensureDialog();box.className=match.stars?'is-pass':'is-miss';
- box.innerHTML=`<div class="diy-card"><header class="diy-card-head has-portrait">${reactionPortrait(r)}<p class="diy-q">朋友点单 · ${esc(friend.title)}</p><h2 id="diy-score-title">和朋友的答案有 ${match.percent}% 相似</h2><p class="diy-line">${esc(match.hint)}</p></header><ol class="diy-stars" aria-label="本次 ${match.stars} 颗星">${['接近 · 65%','很像 · 85%','完全一致'].map((t,i)=>'<li class="'+(i<match.stars?'is-run':'')+'"><b aria-hidden="true">★</b><span>'+t+'</span></li>').join('')}</ol><p>${trend?esc(trend)+' · ':''}最好成绩 ${friendBest.percent}%</p><div class="diy-actions"><button type="button" class="secondary" data-diy="friend-leave">${previewOwn?'返回我的答案':'返回挑战'}</button><button type="button" class="primary" data-diy="again">回案板再试</button></div></div>`;
- box.showModal();window.KitchenSound?.play(match.stars?'stars':'serve',{count:match.stars});
+ box.innerHTML=`<div class="diy-card"><header class="diy-card-head has-portrait">${reactionPortrait(r)}<p class="diy-q">朋友点单 · ${esc(friend.title)}</p><h2 id="diy-score-title">和朋友的答案有 ${match.percent}% 相似</h2><p class="diy-line">${esc(match.hint)}</p></header><ol class="diy-stars" aria-label="本次 ${match.stars} 颗星">${['接近 · 65%','很像 · 85%','完全一致'].map((t,i)=>'<li class="'+(i<match.stars?'is-run':'')+'"><b aria-hidden="true">★</b><span>'+t+'</span></li>').join('')}</ol><p>${trend?esc(trend)+' · ':''}最好成绩 ${friendBest.percent}%</p>${!previewOwn&&match.stars?window.KitchenNext.to('challenge'):''}<div class="diy-actions"><button type="button" class="secondary" data-diy="friend-leave">${previewOwn?'返回我的答案':'返回挑战'}</button><button type="button" class="primary" data-diy="again">回案板再试</button></div></div>`;
+ box.showModal();window.KitchenSound?.play('challenge-result');
 }
 
 function friendBoard(){
@@ -608,7 +608,7 @@ async function submit(){
   const r=S.score(d),missing=Friend.checks(friend,d,steps).filter(([ok])=>!ok).map(([,t])=>t);
   if(r.quadrant==='red')missing.push(...r.red.map(x=>x.why));
   const box=ensureDialog();box.className=missing.length?'is-miss':'is-pass';
-  box.innerHTML='<div class="diy-card"><h2 id="diy-score-title">'+(missing.length?'这张单子还差一点':'好友挑战完成')+'</h2><p>'+esc(friend.title)+'</p><p>'+esc(missing.join(' · ')||('用 '+steps+' 步完成了朋友的点单。'))+'</p><button class="primary" data-diy="again">'+(missing.length?'回去调整':'查看我的成品')+'</button></div>';box.showModal();return;
+  box.innerHTML='<div class="diy-card"><h2 id="diy-score-title">'+(missing.length?'这张单子还差一点':'好友挑战完成')+'</h2><p>'+esc(friend.title)+'</p><p>'+esc(missing.join(' · ')||('用 '+steps+' 步完成了朋友的点单。'))+'</p><button class="primary" data-diy="again">'+(missing.length?'回去调整':'查看我的成品')+'</button></div>';box.showModal();window.KitchenSound?.play('challenge-result');return;
  }
  root.inert=true;
  result=S.score(d);judged=hasTicket()?L.judge(lv,d,steps):null;openId='';paint();
@@ -626,9 +626,7 @@ async function submit(){
  const fresh=mode==='friend'?[]:unlock(result);
  const earned=judged?record(judged):null;
  showResult(result,fresh,earned);
- if(result.quadrant==='red'||judged&&!judged.ok)window.KitchenSound?.play('lose');
- else if(earned){const count=Object.values(earned.run).filter(Boolean).length;if(count)window.KitchenSound?.play('stars',{count});}
- else window.KitchenSound?.play('serve');
+ window.KitchenSound?.play('challenge-result');
  aiComment(result,judged);
 }
 function storeFriendBest(){
@@ -666,7 +664,7 @@ function unlock(r){
 function ensureDialog(){
  if(dlg)return dlg;
  dlg=document.createElement('dialog');dlg.id='diy-score';dlg.setAttribute('aria-labelledby','diy-score-title');document.body.append(dlg);
- dlg.addEventListener('click',e=>{const b=e.target.closest('[data-diy]');if(e.target===dlg){dlg.close();return}if(!b)return;
+ dlg.addEventListener('click',e=>{if(e.target.closest('.next-stop button')){dlg.close();return}const b=e.target.closest('[data-diy]');if(e.target===dlg){dlg.close();return}if(!b)return;
   const k=b.dataset.diy;
   if(k==='again'||k==='close')dlg.close();
   if(k==='set-answer'&&mode==='friend'&&testingOwn&&friend.version===3){
@@ -735,6 +733,7 @@ function showResult(r,fresh,earned){
   ${earned?.freeUnlocked?'<p class="diy-unlock">第一章通关！“自由乱炖”解锁了。</p>':''}
   ${r.controversy?`<p class="diy-tag">争议菜：${esc(r.controversy)}</p>`:''}${r.yellow.map(y=>`<p class="diy-tag is-yellow">黄牌：${esc(y.why)}</p>`).join('')}
   ${fresh.length?`<p class="diy-unlock">图鉴 +${fresh.length}：${esc(fresh.join('、'))}</p>`:''}
+  ${(!j||j.ok)&&!(mode==='friend'&&(testingOwn||previewOwn))?window.KitchenNext.to('challenge'):''}
   <p class="diy-share-status" role="status" aria-live="polite"></p>
   <div class="diy-actions">${mode==='friend'&&testingOwn&&friend.version===3?'<button type="button" class="primary" data-diy="set-answer">用这份成品出题</button>':''}${actions}</div></div>`;
  }

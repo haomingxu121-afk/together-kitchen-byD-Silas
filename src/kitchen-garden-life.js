@@ -363,10 +363,12 @@ function tap(event){
   if(node===scene.swallow&&event.detail){scene.swallow=null;return}
   // A player may deliberately set the gardener over a sign. A short tap on the sign
   // still selects the bed; pressing and moving at that same point still carries him.
-  if(event.detail){
+  if(event.detail&&a.id==='kanshan'){
     const marker=document.elementsFromPoint(event.clientX,event.clientY).find(el=>el.matches('.gd-marker'));
     if(marker&&scene.map.contains(marker)){marker.closest('.gd-bed').click();return}
   }
+  if(a.id==='kanshan')window.KitchenSound?.voice?.('normal');
+  if(a.id==='cat'||a.id==='dog')window.KitchenSound?.play('pet-'+a.id);
   wanderPet(a,true);schedule();
 }
 function keydown(event){

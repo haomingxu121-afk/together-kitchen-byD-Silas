@@ -5,13 +5,13 @@ const D=window.KitchenDesign, foods=D.ingredients;
 const labels={braise:'炖烧',stirfry:'快炒',steam:'清蒸',cold:'凉拌',soup:'煮汤'};
 const long={beef:90,brisket:90,pork:60,belly:60,ribs:60,lamb:70,lambribs:70,duck:60,wings:30,carrot:20,potato:20,lotus:25,pumpkin:20};
 const last=new Set(['bokchoy','napa','cabbage','spinach','lettuce','shrimp','prawn','chicken','egg']);
-const parts={beef:{braise:'牛腩或牛腱',stirfry:'里脊或牛柳'},pork:{braise:'五花或排骨',stirfry:'里脊'},chicken:{braise:'鸡腿',stirfry:'鸡胸'}};
+const parts={牛肉:{braise:'牛腩或牛腱',stirfry:'里脊或牛柳'},猪肉:{braise:'五花或排骨',stirfry:'里脊'},鸡肉:{braise:'鸡腿',stirfry:'鸡胸'}};
 const animal=i=>['meat','poultry'].includes(window.KitchenPantry.aisle(i.id));
 const thin=i=>animal(i)&&['strips','slices'].includes(i.cut);
 for(const [id,g] of Object.entries(foods)){
  if(g.category==='dessert')continue;
  g.tier=long[id]?'long':last.has(id)?'last':'mid';g.stewMinutes=long[id]|| (g.tier==='last'?2:12);
- if(parts[id])g.parts=parts[id];
+
  if((g.tier==='last'||animal({id}))&&!g.methods.some(m=>m.id==='poach'))g.methods.push({id:'poach',name:'最后滑熟'});
  if(!g.methods.some(m=>['stir','pan','sear'].includes(m.id)))g.methods.push({id:'stir',name:'快炒'});
  if(id==='lamb'&&!g.cuts.some(c=>c.id==='cubes'))g.cuts.push({...foods.beef.cuts.find(c=>c.id==='cubes'),shape:'羊肉块'});
@@ -20,6 +20,10 @@ for(const [id,g] of Object.entries(foods)){
  }
 }
 const foodName=i=>i.part||foods[i.id].name;
+function partHint(i,t){
+ const name=foodName(i),part=parts[name]?.[t==='soup'?'braise':t];
+ return part ? name+'可选'+part : '';
+}
 const pick=(options,...ids)=>ids.find(k=>options.some(o=>o.id===k))||options[0].id;
 function defaultFor(d){return d.vessel==='pot'?'soup':d.items.some(i=>foods[i.id].tier==='long')?'braise':'stirfry';}
 function apply(d,t,items=d.items){
@@ -29,7 +33,7 @@ function apply(d,t,items=d.items){
  for(const i of items){
   const g=foods[i.id],wet=t==='braise'||t==='soup';
   if(wet){
-   if(t==='braise'&&i.id==='chicken'&&!i.part)i.part='鸡腿';
+
    const breast=i.id==='chicken'&&i.part!=='鸡腿';
    i.cut=i.id==='tomato'?pick(g.cuts,'wedges','cubes'):breast?pick(g.cuts,'slices'):pick(g.cuts,'cubes','segments','wedges','pieces','separate','slabs');
    i.method=(g.tier==='last'&&i.part!=='鸡腿'||thin(i))?pick(g.methods,'poach'):pick(g.methods,'simmer');
@@ -187,5 +191,5 @@ D.makePlan=(d={},n=2)=>{
  if(p.sourceMeasured&&d.items.some(i=>i.amount))p.measureNote='以原文为基准，已按案板调整用量。';
  return window.KitchenKnowledge.decorate(d,p);
 };
-window.KitchenTechnique={labels,apply,defaultFor,detect,imported,measures,warning,foodName};
+window.KitchenTechnique={labels,apply,defaultFor,detect,imported,measures,warning,foodName,partHint};
 })();

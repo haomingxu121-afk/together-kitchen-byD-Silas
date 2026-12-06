@@ -173,7 +173,7 @@ function enqueue(msgs,preempt){
   const last=spoken.get(m.key);if(last&&now-last<180000)continue;
   spoken.set(m.key,now);if(m.tipId)shownTips.add(m.tipId);
   const entry=addLog({...m,who:'kanshan'});
-  if(chatOpen){if(!pref.quiet)window.KitchenSound?.speak?.(entry.text,{mood:entry.mood});react(entry);continue}
+  if(chatOpen){react(entry);continue}
   if(narrow.matches){unread++;showBadge();continue}
   if(pref.quiet){if(!String(m.key).startsWith('hello')){unread++;showBadge();nudge()}continue}
   queue.push(entry);
@@ -237,7 +237,10 @@ function besideSpot(el){
 }
 function showBubble(entry,spot){
   if(narrow.matches)return;
-  if(!pref.quiet)window.KitchenSound?.speak?.(entry.text,{mood:entry.mood});
+  if(!pref.quiet&&entry.id!==-1){
+   const mood=['happy','cheer'].includes(entry.mood)?'happy':['worry','alert'].includes(entry.mood)?'sad':'normal';
+   window.KitchenSound?.voice?.(mood);
+  }
  const dish=cfg.dish();
  bubble.innerHTML='<button type="button" class="pet-bubble-body" data-pet-ui="open" aria-label="打开看山聊天"><span class="pet-bubble-copy">'+esc(entry.text)+'</span></button>';
  bubble.dataset.mood=entry.mood||'';bubble.dataset.from=entry.from||'';bubbleEntry=entry;
@@ -312,6 +315,7 @@ question.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.ke
 let chatOpener=null;
 function openChat(focusAsk,opener){
  if(!visible&&!opener)return;
+ if(opener&&!pref.quiet)window.KitchenSound?.voice?.('normal');
  if(!chatOpen){
   chatOpener=opener||body;
   if(visible)pack();
@@ -380,7 +384,7 @@ document.addEventListener('click',e=>{
   else command(k);
  }
 });
-body.addEventListener('click',e=>{if(suppressClick){suppressClick=false;e.preventDefault();return}chatOpen?closeChat():openChat(false)});
+body.addEventListener('click',e=>{if(suppressClick){suppressClick=false;e.preventDefault();return}if(!pref.quiet)window.KitchenSound?.voice?.('normal');chatOpen?closeChat():openChat(false)});
 chat.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeChat()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!bubble.hidden&&!chatOpen)hideBubble()});
 
@@ -861,7 +865,7 @@ function updateBasket(dish,inAir){
 let lastMurmur=0,murmurTimer=0;
 function murmur(text){
  if(!text||pref.quiet||chatOpen||current||Date.now()-lastMurmur<5500||busy())return;
-  window.KitchenSound?.speak?.(text,{chatter:true});lastMurmur=Date.now();murmurEl.textContent=text;murmurEl.hidden=false;
+  lastMurmur=Date.now();murmurEl.textContent=text;murmurEl.hidden=false;
  murmurEl.classList.remove('is-in');void murmurEl.offsetWidth;murmurEl.classList.add('is-in');
  clearTimeout(murmurTimer);murmurTimer=setTimeout(()=>{murmurEl.hidden=true},2400+text.length*60);
 }
@@ -1077,7 +1081,7 @@ function observe(dish,event){
  setTimeout(realign,160);
 }
 function agentReply(result){
- if(chatOpen){window.KitchenSound?.play('answer');if(!pref.quiet)window.KitchenSound?.speak?.(result.reply,{force:true})}
+ 
  slipMode='answer';answerText=result.reply||'';answerRefs=result.refs||[];addLog({ask:true,text:answerText});refresh();
 }
 function logAsk(text){addLog({who:'me',text});slipMode='answer';answerText='';answerRefs=[];refresh()}

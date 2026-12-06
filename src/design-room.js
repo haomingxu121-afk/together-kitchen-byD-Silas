@@ -163,12 +163,29 @@ function mealReadyRows(plannedIds=null){
   slots--;return true;
  }).slice(0,Math.max(0,8-state.table.dishes.length));
 }
+function servingCue(dish){
+ if(isDessert(dish))return 'serve';
+ const vessel=vesselOf(dish);
+ if(vessel==='cup')return window.KitchenVessel.cupState(dish).hot?'drink-warm':'drink-cold';
+ return vessel==='pot'?'soup-simmer':'dish-sizzle';
+}
+let stagedSoundId=null;
+function soundForStagedRow(row){
+ // A batch import is a single landing. Read the committed row after any rollback.
+ if(stagedSoundId)return;
+ stagedSoundId=row.id;
+ queueMicrotask(()=>{
+  const entry=state.pastry.tray.find(r=>r.id===stagedSoundId);
+  stagedSoundId=null;
+  if(entry)window.KitchenSound?.play(servingCue(entry.dish));
+ });
+}
 let trayLanding=0;
 function waitForMeal(dish,options={}){
  if(isDessert(dish)&&!dessertRoom())return false;
  if(!roomAvailable()||!dish?.items?.length)return false;
  const added=Pastry.stage(cleanDish(dish),options);
- if(added){trayLanding=performance.now()+600;if(state.trayCollapsed)state.trayCollapsed=false;}
+ if(added){soundForStagedRow(state.pastry.tray.at(-1));trayLanding=performance.now()+600;if(state.trayCollapsed)state.trayCollapsed=false;}
  return added;
 }
 document.addEventListener('keydown',e=>{
@@ -197,7 +214,7 @@ function startMeal(confirmed=false,plannedIds=null){
  }
  if(rows.some(r=>r.id===state.editTray)){state.editing=state.table.dishes.length-count+rows.findIndex(r=>r.id===state.editTray);state.editTray=null;}
  if(rows.some(r=>r.id===state.pastry.edit)){const row=rows.find(r=>r.id===state.pastry.edit);state.pastry.edit=row.dish.sweetId||null;}
- saveMealRecord();Pastry.clearHistory();closeDialog();storeDraft();window.KitchenSound?.play('serve');servedAt=Date.now();go('table');
+ saveMealRecord();Pastry.clearHistory();closeDialog();storeDraft();window.KitchenSound?.play(servingCue(rows[0].dish));servedAt=Date.now();go('table');
  withUndo('本次端上 '+count+' 道，桌上共 '+state.table.dishes.length+' 道。已记入日记',prev,returnView,entries);return true;
 }
 function snapshot(){return structuredClone(state)}
@@ -235,7 +252,6 @@ function selectedAttrs(on){return `aria-pressed="${!!on}"`}
 function personPicker(number=nPeople()){return `<div class="people-pick"><span>做几人份</span>${button('people',icon('minus',14),-1,'round',number===1?'disabled aria-label="减少人数"':'aria-label="减少人数"')}<b>${number} 人</b>${button('people',icon('plus',14),1,'round',number===6?'disabled aria-label="增加人数"':'aria-label="增加人数"')}</div>`}
 function heading(name,desc,right=''){return `<header class="page-heading"><div><h1 tabindex="-1">${name}</h1>${desc?`<p>${desc}</p>`:''}</div>${right}</header>`}
 function topbar(){
- // 主线只有两步：案板 → 餐桌。经验库和收藏册是随时可以翻的“书架”，放在右边。
  const items=state.draft.items.length,dishes=state.table.dishes.length;
  const done={board:dishes>0,table:false};
  const sub={plan:state.pastry.tray.length+' 道待做',board:items?'正在配菜':'挑选食材',table:dishes?dishes+' 道菜':'摆一桌'};
@@ -243,8 +259,8 @@ function topbar(){
  const side=(key,name,i)=>button('nav',icon(i,17)+'<span>'+name+'</span>',key,'side-tab',view===key?'aria-current="page"':'');
  const diary=side('diary','日记','pen');
  const primary=side('diy','看山挑战','pan')+side('garden','菜园','leaf')+diary;
- const chatButton=button('chat','<img src="assets/chef-face.webp" alt=""><span>问看山</span>','','mast-chat','aria-label="问看山，打开聊天" aria-controls="pet-chat" aria-expanded="'+!!window.KitchenPet?.isOpen()+'"');
- const menu='<details class="mast-menu"><summary aria-label="厨房菜单">'+icon('strips',17)+'<span>菜单</span></summary><div class="mast-menu-list"><div class="mast-compact-links">'+diary+'</div>'+side('book','收藏册','book')+side('knowledge','经验库','spark')+'<button type="button" data-guide="tours">'+icon('book',17)+'新手指引</button>'+(window.KitchenMusic?.button()||'')+(window.KitchenSound?.button()||'')+'<details><summary>设置</summary>'+button('clearHistory','清空本机游玩记录','','text-btn')+'</details></div></details>';
+ const chatButton=view==='garden'?'':button('chat','<img src="assets/chef-face.webp" alt=""><span>问看山</span>','','mast-chat','aria-label="问看山，打开聊天" aria-controls="pet-chat" aria-expanded="'+!!window.KitchenPet?.isOpen()+'"');
+ const menu='<details class="mast-menu"><summary aria-label="厨房菜单">'+icon('strips',17)+'<span>菜单</span></summary><div class="mast-menu-list"><div class="mast-compact-links">'+diary+'</div>'+side('book','收藏册','book')+side('knowledge','经验库','spark')+'<button type="button" data-guide="tours">'+icon('book',17)+'新手指引</button>'+(window.KitchenMusic?.button()||'')+(window.KitchenSound?.button()||'')+'<details class="mast-settings"><summary>'+icon('rotate',17)+'<span>游玩记录</span></summary>'+button('clearHistory','清空本机游玩记录','','text-btn')+'</details></div></details>';
  return `<header class="mast"><div class="mast-in">${button('nav','<span class="brand-pot">'+icon('pan',27)+'</span><b>一起厨房</b>','kitchen','brand','aria-label="一起厨房，回到主页"')}<nav class="mainline" aria-label="做一顿饭的三步"><ol>${step('board',1,'案板')}${step('plan',2,'本餐计划')}${step('table',3,'餐桌')}</ol></nav><nav class="mast-side" aria-label="厨房入口">${primary}${chatButton}</nav>${menu}</div></header>`;
 }
 const noteQuestions={
@@ -367,7 +383,13 @@ function pantry(){
   return button(forOven?'bakeMaterial':forSweet?'sweetToggle':'ingredient',`<img src="${esc(window.KitchenPantry.image(id))}" alt=""><b>${esc(food.name)}</b>${window.KitchenGarden?.has?.(id)?'<em class="home-grown" title="菜园里自己种的">自家种</em>':''}<i>${icon(on?'check':'plus',12)}</i>`,id,'ingredient'+(active===id?' editing':''),`${selectedAttrs(on)} data-name="${esc(names(id))}" ${q&&!names(id).includes(q)?'hidden':''} ${oven&&d.bake.stage!=='weigh'?'disabled':''} aria-label="${esc(food.name)}"`);
  }).join('');
 
- const picked=d.items.map(i=>button('editIngredient',`<img alt="" src="${esc(window.KitchenPantry.image(i.id))}"><span>${esc(ingredients[i.id].name)}</span>`,i.id,'board-picked-chip',selectedAttrs(active===i.id))).join('');
+ const picked=d.items.map(i=>{
+  const name=esc(ingredients[i.id].name);
+  const edit=button('editIngredient',`<img alt="" src="${esc(window.KitchenPantry.image(i.id))}"><span>${name}</span>`,i.id,'board-picked-chip',selectedAttrs(active===i.id));
+  const removeAction=oven?'bakeMaterial':sweet?'sweetToggle':'removeItem';
+  const remove=button(removeAction,'<span aria-hidden="true">×</span>',i.id,'picked-remove',`aria-label="移除${name}" ${oven&&d.bake.stage!=='weigh'?'disabled':''}`);
+  return '<span class="picked-pill">'+edit+remove+'</span>';
+ }).join('');
  return `<section class="pantry board-shelf" data-board-shelf aria-label="食材篮"><header class="card-top"><h2>${icon('basket',20)} 食材篮</h2><label class="pantry-search"><span class="visually-hidden">找食材</span><input type="search" id="pantry-search" value="${esc(q)}" placeholder="找食材，比如豆角" autocomplete="off"></label></header>
  <div class="filter-tabs" role="group" aria-label="食材小类">${oven?button('vessel','返回普通食材','plate','filter-chip')+button('vessel','冷拌甜品','dessert','filter-chip'):tabs('pantryGroup',groups,pantryGroup)}</div><div class="ingredient-grid" data-keep-scroll="pantry">${cards}</div><p class="pantry-none" ${q&&!filtered.some(id=>names(id).includes(q))?'':'hidden'}>没有找到这种食材。</p>
  <i class="shelf-sentinel" aria-hidden="true"></i><div class="board-picked" aria-label="已选食材">${picked?`<strong>${d.items.length} 种食材</strong>${picked}`:'<span class="board-empty-selection">点食材加入案板</span>'}</div></section>`;
@@ -794,11 +816,12 @@ function boardSample(v){
 function preview(serveButton){
  const d=working(),empty=!d.items.length,v=vesselOf(d),example=empty?cleanDish(boardSample(v)):d,p=makePlan(example,nPeople());
  const name=empty&&v==='plate'?'蒜香茄条配上海青':p.name;
+ const partHints=empty?'':d.items.map(i=>window.KitchenTechnique.partHint(i,d.technique)).filter(Boolean).join('，');
  const graphic=empty&&v==='plate'?'<img class="inspiration-art" src="assets/diy-inspiration.webp" alt="案板上的长茄条、菜梗和菜叶，以及用它们做成的一盘菜">':bowl(example);
  const stylePills=empty?'':`<div class="style-pills" aria-label="成品图显示方式">${button('style','成品图','anime','',selectedAttrs(d.style!=='fun'))}${button('style','看山试吃','fun','',selectedAttrs(d.style==='fun')+' title="看山尝一口，用表情告诉你咸淡"')}</div>`;
  const noun=v==='pot'?(window.KitchenStew?.(d)?'这锅炖菜':'这锅汤'):v==='cup'?'这杯饮品':'这盘菜';
  return `<section class="preview-card vessel-${v}" data-taste="${previewTaste(example).taste}" data-doneness="${previewTaste(example).doneness}"><header class="preview-heading"><h2>${icon('plate',22)} ${empty?(v==='cup'?'饮品搭配':v==='pot'?'汤品搭配':'今日灵感菜'):noun+'的样子'}</h2>${v==='plate'?stylePills:''}</header><div class="art-window ${empty?'inspiration':'plated'}" data-art>${graphic}</div>
- <div class="preview-caption"><div><h3>${esc(name)}</h3><p>${empty?(v==='cup'?'南瓜和胡萝卜一起打成温饮。':v==='pot'?'番茄与豆腐同煮，等番茄软透再出锅。':'长条蒸软，菜梗和嫩叶分开炒。'):esc(v==='plate'&&!d.technique?d.items.map(i=>ingredients[i.id].name+' · '+ingredients[i.id].methods.find(m=>m.id===i.method).name).join(' ／ '):describeCuts(d))}</p>${!empty&&d.technique?'<p>'+d.items.filter(i=>ingredients[i.id].parts?.[d.technique==='soup'?'braise':d.technique]).map(i=>esc(ingredients[i.id].name)+'可选'+esc(ingredients[i.id].parts[d.technique==='soup'?'braise':d.technique])).join('，')+'</p>':''}${!empty&&p.sauce?`<p class="preview-time preview-sauce">配我的${esc(p.sauce.type)} · 备汁 ${p.sauce.ml} 毫升</p>`:''}${!empty&&p.minutes?`<p class="preview-time">${icon('rotate',13)} 大约 ${p.minutes} 分钟${p.water?' · 加水 '+p.water+' 毫升'+(d.technique==='braise'?'，收到约四成':''):''}${p.hot===true?' · 加热程序':p.hot===false?' · 冷打':''}</p>`:''}</div>${empty?'':button('renameDish',icon('pen',17),'','round','aria-label="给这道菜起名"')}</div>
+ <div class="preview-caption"><div><h3>${esc(name)}</h3><p>${empty?(v==='cup'?'南瓜和胡萝卜一起打成温饮。':v==='pot'?'番茄与豆腐同煮，等番茄软透再出锅。':'长条蒸软，菜梗和嫩叶分开炒。'):esc(v==='plate'&&!d.technique?d.items.map(i=>ingredients[i.id].name+' · '+ingredients[i.id].methods.find(m=>m.id===i.method).name).join(' ／ '):describeCuts(d))}</p>${partHints?'<p>'+esc(partHints)+'</p>':''}${!empty&&p.sauce?`<p class="preview-time preview-sauce">配我的${esc(p.sauce.type)} · 备汁 ${p.sauce.ml} 毫升</p>`:''}${!empty&&p.minutes?`<p class="preview-time">${icon('rotate',13)} 大约 ${p.minutes} 分钟${p.water?' · 加水 '+p.water+' 毫升'+(d.technique==='braise'?'，收到约四成':''):''}${p.hot===true?' · 加热程序':p.hot===false?' · 冷打':''}</p>`:''}</div>${empty?'':button('renameDish',icon('pen',17),'','round','aria-label="给这道菜起名"')}</div>
  ${!empty&&v==='plate'?`<div class="preview-sauce-slot">${sauceCard(d)}</div>`:''}
  ${empty?`<div class="preview-actions">${button('sample','拿这道试试 '+icon('arrow'),'', 'primary')}</div>`:`${p.warning?'<p class="source-caveat" role="status">看山试味 · '+esc(p.warning)+'</p>':''}<div class="preview-actions board-serving-actions">${serveButton}${button('recipe','看做法与用量','','secondary')}</div>`}
  ${!empty?`<div class="compare-line">${pinned?button('compare',icon('book',15)+' 和刚才那版比一比','','text-btn'):button('pin',icon('save',14)+' 留作对照','','text-btn')}<small title="${esc(paintingHint(d))}">AI 插画素材 · 随配方合成</small></div>`:''}</section>`;
@@ -873,7 +896,7 @@ function board(){
  const previewArt=sweet?Sweet.panel(d,nPeople(),editing,'preview')+serveButton:preview(serveButton);
  const side=has?previewArt+forWhomBar():
    '<div class="board-season">'+(season?'<b>看山</b><small class="board-calendar">'+esc(season.label)+'</small><p>'+esc(season.line)+'</p>':'')+'</div><div class="board-hot" data-kitchen-hot hidden></div>'+previewArt;
- return `<div class="compact-board board-v31"><header class="page-heading board-heading"><h1 tabindex="-1">${d.bake?'烤一炉甜点':'设计这'+noun}</h1>${vesselSwitch(d)}${personPicker()}</header>${banner}<div class="board-cols"><div class="board-main">${pantry()}<div class="board-links">${v==='dessert'?button('nav',icon('plate',16)+'回甜品台，选蛋糕、布丁、蛋挞','sweet','secondary sweet-back'):''}${dip}</div><div id="board-work-area" class="board-work-area" role="region" aria-label="制作案板">${work}</div></div><aside class="board-side" aria-label="成品">${side}</aside></div></div>`;
+ return `<div class="compact-board board-v31"><header class="page-heading board-heading"><h1 tabindex="-1">${d.bake?'烤一炉甜点':'设计这'+noun}</h1>${vesselSwitch(d)}${personPicker()}</header>${banner}${!has&&state.pastry.tray.length?window.KitchenNext.to('ready'):''}<div class="board-cols"><div class="board-main">${pantry()}<div class="board-links">${v==='dessert'?button('nav',icon('plate',16)+'回甜品台，选蛋糕、布丁、蛋挞','sweet','secondary sweet-back'):''}${dip}</div><div id="board-work-area" class="board-work-area" role="region" aria-label="制作案板">${work}</div></div><aside class="board-side" aria-label="成品">${side}</aside></div></div>`;
 }
 function applyFridgePlan(mode){
  if(!fridgePlan)return;
@@ -957,7 +980,7 @@ function zhihuRow(){
  return (window.KitchenZhihu?.findForm?.(working())||'')+`<section class="zh-add"><label for="zh-link"><b>粘贴知乎回答或文章链接</b><small>${full?'这桌已放满 8 道，可去餐桌移走一道再添加。':'可连同菜名和原文步骤一起粘贴。看山会先展示来源和做法，确认后放进备菜台。'}</small></label><div class="zh-row"><textarea id="zh-link" rows="2" maxlength="10000" autocomplete="off" placeholder="粘贴知乎链接，也可附上菜谱原文" ${full?'disabled':''}>${esc(zhihuDraftText)}</textarea>${button('zhihuAdd','预览这道菜','','primary',full?'disabled':'')}</div></section>`;
 }
 function zhihuCookingPage(){
- return '<section class="import-only">'+heading('从知乎导入','先预览来源和做法，一篇有几道可以逐道勾选。陌生链接可补贴菜名或正文。')+zhihuRow()+'</section>';
+ return '<section class="import-only">'+heading('从知乎导入','先预览来源和做法，一篇有几道可以逐道勾选。陌生链接可补贴菜名或正文。')+zhihuRow()+(state.pastry.tray.some(r=>r.dish.source)?window.KitchenNext.to('ready'):'')+'</section>';
 }
 function isHot(d){if(d.sweet)return false;if(d.bake)return !['crepe','yogurt'].includes(d.bake.id);return vesselOf(d)==='pot'||vesselOf(d)==='cup'&&window.KitchenVessel.cupState(d).hot||vesselOf(d)==='plate'&&d.items.some(i=>i.method!=='cold');}
 const dishFromIds=(ids,method,vessel='plate')=>({vessel,items:ids.map(id=>{const g=ingredients[id];return {id,cut:g.cuts[0].id,method:g.methods.find(m=>m.id===method)?.id||g.methods[0].id,prep:'none'};})});
@@ -1107,7 +1130,7 @@ function planPage(){
  }
  const past=served.length?'<section class="plan-box"><h2>已上桌 · '+served.length+' 道</h2>'+(shopping?ingredientReview(served):stepsReview(served))+'</section>':'';
  const empty=tray.length||served.length?'':'<section class="plan-box"><p>备菜台还空着。先加一道菜，就能在这里看清单和做法。</p>'+button('nav','去选菜','choose','primary')+'</section>';
- return '<div class="plan-view">'+intro+tabs+(window.KitchenLocalSession.durable?'':'<p>当前浏览器仅能在本次打开期间保留计划。</p>')+active+past+empty+'</div>';
+ return '<div class="plan-view">'+intro+tabs+(!tray.length&&served.length?window.KitchenNext.to('cooked'):'')+(window.KitchenLocalSession.durable?'':'<p>当前浏览器仅能在本次打开期间保留计划。</p>')+active+past+empty+'</div>';
 }
 document.addEventListener('meal-console-closed',()=>{if(view==='plan')paint();});
 
@@ -1125,7 +1148,7 @@ function tablePage(giftMode=false){
  const pair=giftMode?null:tablePair();
  return heading(giftMode?'朋友请你看菜单':'我的餐桌',giftMode?'点开任意一道菜，看看对方怎么切、怎么做。':'点盘子看做法，也可以把它拿回案板再改。',giftMode?`<span class="person-label">${t.people} 人份</span>`:personPicker())+
  `${giftMode?button('shopping','查看这桌用料','','secondary'):button('nav','回看本餐计划','plan','secondary')}<section class="table-paper"><header class="table-mast"><div><small>${giftMode?'朋友的菜单':'今晚的菜单'} · ${t.people} 人 / ${t.dishes.length} 道</small><h2>${esc(t.name)} ${giftMode?'':button('tableName',icon('pen',16),'','round','aria-label="给餐桌起名"')}</h2></div>${giftMode?'<div class="gift-paths">'+button('adopt','拿这桌改一版 '+icon('arrow'),'','primary')+button('nav','从我自己的食材开始','board','secondary')+'</div>':button('addAnother',icon('plus')+' 回案板加一道','','secondary',t.dishes.length>=8?'disabled':'')}</header>
- ${roundTable(t,giftMode)}<h3 class="table-list-title">这桌的菜</h3><div class="table-grid">${t.dishes.map((d,i)=>tableDish(d,i,t.people,giftMode)).join('')}</div></section>
+ ${roundTable(t,giftMode)}${giftMode?'':window.KitchenNext.to('served')}<h3 class="table-list-title">这桌的菜</h3><div class="table-grid">${t.dishes.map((d,i)=>tableDish(d,i,t.people,giftMode)).join('')}</div></section>
  ${window.KitchenTableSummary.render(t,{served:!giftMode,recommendation:pair?.why,getTaste:d=>getAdvice(d,t.people,'').taste,line:summaryLine,groceryCount:tableGroceries(t).filter(r=>!pantryStaples.includes(r.name)).length})}
  ${pair?`<section class="pairing"><img src="assets/chef-face.webp" alt=""><div><strong>看山配下一道</strong><p>${esc(pair.why)}</p>${sourceLink(makePlan(pair.dish,t.people).tips[0]?.source)}</div>${button('pair','放上案板 '+icon('arrow',15),'','secondary')}</section>`:''}
  <div class="table-bottom">${prepLink}<div class="table-tools" role="group" aria-label="菜单操作">${window.KitchenZhihu?button('zhihuShare',icon('share')+' 分享到知乎','','secondary'):''}${giftMode?'':button('saveTable',icon('save')+' 收藏这桌','','secondary')+button('share','分享菜单','','secondary')}${button('poster','下载整桌图','','secondary')}${giftMode?'':button('newTable','另开一桌','','secondary')}</div></div>`;
@@ -1247,7 +1270,7 @@ function paint(focusMain=false,modeSwitch=false){
  }
  if(demoRoute&&['board','garden','plan','table','diy'].includes(view)){
  const next=view==='garden'?button('demoBlind','下一站 · 好友盲猜','','secondary'):['board','table','plan'].includes(view)?button('nav','下一站 · 收菜换装','garden','secondary'):'';
- root.querySelector('main').insertAdjacentHTML('beforeend','<nav aria-label="快速体验路线">'+button('nav',Copy.demo.routeTitle,'demo','text-btn')+next+button('exitDemo','结束路线','','text-btn')+'</nav>');
+ root.querySelector('main').insertAdjacentHTML('beforeend','<nav class="route-continue" aria-label="快速体验路线">'+button('nav',Copy.demo.routeTitle,'demo','text-btn')+next+button('exitDemo','结束路线','','text-btn')+'</nav>');
  }
  const landed=root.querySelector('.tray-bar'),remaining=trayLanding-performance.now();
  if(landed&&remaining>0){landed.classList.add('is-landed');setTimeout(()=>landed.classList.remove('is-landed'),remaining)}
@@ -1296,7 +1319,7 @@ function serveShowcase(){
  if(additions.length>roomAvailable()){notice('试这份菜单需要 '+additions.length+' 个空位，请先腾个位置。');return;}
  if(!combinedRows().length){state.table.name=sample.name;state.table.people=sample.people;}
  for(const dish of additions)waitForMeal(dish);
- Pastry.clearHistory();window.KitchenSound?.play('serve');storeDraft();go('zhcook');
+ Pastry.clearHistory();storeDraft();go('zhcook');
  withUndo('示范菜已放在备菜台，可以逐道看做法。',previous,'zhcook');
 }
 function showTitle(intro){
@@ -1516,7 +1539,7 @@ function serve(){
  const slot=boardSlot(d);closeDialog();delete state.boards[slot];restoreBoard(slot);
  Pastry.clearHistory();storeDraft();go('board');
  const index=tableIndex!==null?tableIndex:waiting?state.table.dishes.length+state.pastry.tray.indexOf(waiting):combinedRows().length-1;
- flyToTray(index,from);window.KitchenSound?.play('serve');
+ flyToTray(index,from);
  withUndo(updated?'「'+dishName(dish)+'」已更新':'「'+dishName(dish)+'」已放进备菜台',old,'board');
 }
 // v29：知乎链接摆一道。认出来就直接摆上桌（能撤销），认不出就说清楚差什么
@@ -1541,7 +1564,7 @@ function addFromZhihu(text){
   const key=d=>JSON.stringify([d.source.url,d.source.dishName||d.name]);
   const imported=new Set(dishes.map(key));
   state.sourceRecipes=[...structuredClone(dishes),...state.sourceRecipes.filter(d=>!imported.has(key(d)))].slice(0,120);
-  Pastry.clearHistory();window.KitchenSound?.play('serve');
+  Pastry.clearHistory();
   if(zhihuDraftText.trim()===raw)zhihuDraftText='';
   storeDraft();if(['zhcook','table','board'].includes(view))paint();else go('zhcook');
   withUndo((dishes.length===1?'「'+dishes[0].name+'」':'所选 '+dishes.length+' 道菜')+'已放进备菜台',prev,returnView);
@@ -1824,6 +1847,23 @@ document.addEventListener('click',async e=>{
  if(e.target.closest('.skip')){e.preventDefault();root.querySelector('#main-content')?.focus();return}
  const b=e.target.closest('button[data-do]');if(!b||b.disabled)return;
  if(b.matches('.mast-chat')){window.KitchenPet.openChat(false,b);return}
+ if(b.matches('.picked-remove')){
+  const list=b.closest('.board-picked');
+  const index=Array.from(list.querySelectorAll('.picked-remove')).indexOf(b),offset=list.scrollLeft;
+  queueMicrotask(()=>{
+   const shelf=root.querySelector('.shelf-dock.is-visible .board-shelf')||root.querySelector('[data-board-shelf]');
+   const row=shelf?.querySelector('.board-picked');if(!row)return;
+   row.scrollLeft=offset;
+   if(e.detail!==0)return;
+   const buttons=row.querySelectorAll('.picked-remove');
+   const next=buttons[Math.min(index,buttons.length-1)]||shelf.querySelector('.shelf-find,#pantry-search');
+   next?.focus({preventScroll:true});
+   if(buttons.length && next){
+    const box=next.getBoundingClientRect(),limit=row.getBoundingClientRect();
+    row.scrollLeft+=Math.min(0,box.left-limit.left)+Math.max(0,box.right-limit.right);
+   }
+  });
+ }
  const a=b.dataset.do,v=b.dataset.val,d=working(),item=currentItem();petEvent={a,v};
  if(a==='bakeMaterial'||a==='bakePick'){
   const isMaterial=a==='bakeMaterial';

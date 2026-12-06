@@ -5,10 +5,11 @@ const baseMarkup = window.dishArtMarkup;
 const KV = window.KitchenVessel;
 let n = 0;
 
-function potMarkup(dish, opts) {
- const plateSvg = baseMarkup(dish, opts);
+function potMarkup(dish, opts, reg) {
+ // Render only the food here. Both the board and the SVG exporter use this compositor.
+ const food = baseMarkup({...dish, vessel:'pot'}, {...opts, foodOnly:true, foodVessel:'pot'});
  const key = 'pot' + (++n);
- const stew=!!window.KitchenStew?.(dish);
+ const stew=dish.technique==='braise'||!!window.KitchenStew?.(dish);
  const red=stew&&(dish.origin?.flavor==='红烧'||['braise','redbraise','soy'].includes(dish.flavor)||/红烧/.test(dish.name||''));
  const broth = red?'#884321':stew?'#ae7946':KV.brothColor(dish);
  const potBack =
@@ -34,7 +35,6 @@ function potMarkup(dish, opts) {
   '<g class="art-steam" fill="none" stroke="#fffdf5" stroke-width="7" stroke-linecap="round" opacity=".55">' +
   '<path d="M250 120c-14-20 14-32 0-54"/><path d="M322 108c-14-22 14-34 0-58"/><path d="M394 120c-14-20 14-32 0-54"/></g>';
  // 食材只出现在汤面以内，并比盘子里的小一圈；锅的前半圈口沿最后盖上去，看起来才是“在锅里”。
- const reg = window.KitchenAssets?.vessel('pot');
  const surf = Object.assign({cx: 320, cy: 226, rx: 224, ry: 117}, reg?.surface || {});
  const clip = '<defs><clipPath id="' + key + 'in"><ellipse cx="' + surf.cx + '" cy="' + surf.cy + '" rx="' + (surf.rx + 2) + '" ry="' + (surf.ry + 2) + '"/></clipPath></defs>';
  const glints = [[-.65,-.24,4],[-.51,.27,3],[-.66,.31,2],[.46,-.42,4],[.59,-.1,2],[.6,.29,4],[.35,.57,2],[-.18,.6,3],[.02,-.67,3]]
@@ -48,11 +48,11 @@ function potMarkup(dish, opts) {
   ? '<ellipse cx="' + surf.cx + '" cy="' + surf.cy + '" rx="' + surf.rx + '" ry="' + surf.ry + '" fill="' + broth + '" opacity=".15"/><image href="' + reg.front + '" width="640" height="440" preserveAspectRatio="none"/>' +
     '<g class="art-steam" fill="none" stroke="#fffdf5" stroke-width="7" stroke-linecap="round" opacity=".55"><path d="M250 120c-14-20 14-32 0-54"/><path d="M322 108c-14-22 14-34 0-58"/><path d="M394 120c-14-20 14-32 0-54"/></g>'
   : potFront + potLip(key);
- return plateSvg
-  .replace(/<image href="assets\/diy-art-plate\.webp"[^>]*\/>/, clip + back + '<g clip-path="url(#' + key + 'in)"><g transform="translate(' + surf.cx + ' ' + (surf.cy + 6) + ') scale(.84) translate(-320 -232)">')
-  .replace(/<\/svg>$/, '</g></g>' + rimFront + '</svg>')
-  .replace(/aria-label="[^"]*"/, 'aria-label="' + (dish.items || []).map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + (stew?'炖成的一锅炖菜':'炖成的一锅汤')+'"')
-  .replace(/<title>[^<]*<\/title>/, stew?'<title>一锅炖菜</title>':'<title>一锅汤</title>');
+ const label = (dish.items || []).map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + (stew?'炖成的一锅炖菜':'煮成的一锅汤');
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" style="display:block;width:100%;height:auto" class="dish-illustration'+(opts.compact?' is-compact':'')+'" data-vessel-art="pot" role="img" aria-label="'+esc(label)+'"><title>'+esc(label)+'</title>'+
+  clip+'<g data-vessel-layer="back">'+back+'</g>'+
+  '<g data-vessel-layer="food" clip-path="url(#'+key+'in)"><g transform="translate('+surf.cx+' '+(surf.cy+6)+') scale(.84) translate(-320 -232)">'+food+'</g></g>'+
+  '<g data-vessel-layer="front">'+rimFront+'</g></svg>';
 }
 
 // 砂锅前半圈口沿：盖在食材上面，挡住贴近锅边的那一截。
@@ -191,6 +191,11 @@ function withDip(plate,dish,opts){
  return '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" class="dish-illustration" style="display:block;width:100%;height:auto" role="img" aria-label="成品和随菜蘸碟"><g transform="translate(0 40) scale(.77)">'+plate+'</g><g transform="translate(497 238) scale(.77)">'+bowl+'</g></svg>';
 }
 window.kitchenSideDipSVG = sideDipSVG;
+function potLayers(){
+ const reg=window.KitchenAssets?.vessel('pot'), images=window.KitchenPortable?.images;
+ if(!reg?.back || !reg.front || images && (!images[reg.back] || !images[reg.front]))return null;
+ return reg;
+}
 function markup(dish = {}, opts = {}) {
  if(opts.foodOnly) return baseMarkup(dish,opts);
  if (window.KitchenSweetStudio?.valid(dish.sweet)) return window.KitchenSweetStudio.art(dish.sweet);
@@ -198,6 +203,11 @@ function markup(dish = {}, opts = {}) {
  if(dish.bake && window.KitchenSweet.active(dish)) return window.KitchenBaking.art(dish);
  const sweet = window.KitchenSweet.active(dish);
  const vKey = sweet ? 'dessert' : KV.vesselOf(dish);
+ const braise = dish.technique==='braise' && (vKey==='pot'||vKey==='plate');
+ if(braise || vKey==='pot' && window.KitchenStew?.(dish)){
+  const pot = potLayers();
+  return !pot && braise ? baseMarkup({...dish,vessel:'plate'},opts) : potMarkup(dish,opts,pot);
+ }
  const painted = !opts.customArt && !window.KitchenStew?.(dish) && items.length && A?.dishFor ? A.dishFor(vKey, items, dish, opts) : '';
  if (painted) {
   const label = items.map(i => window.KitchenDesign.ingredients[i.id]?.name).filter(Boolean).join('、') + '的成品画';
@@ -209,7 +219,7 @@ function markup(dish = {}, opts = {}) {
  }
  if(window.KitchenSweet.active(dish))return window.KitchenSweet.art(dish);
  const v = KV.vesselOf(dish);
- if (v === 'pot'||dish.technique==='braise') return potMarkup(dish, opts);
+ if (v === 'pot') return potMarkup(dish, opts, potLayers());
  if (v === 'cup') return cupMarkup(dish, opts);
  const sc = window.KitchenSauce?.cleanSauce(dish.sauce);
  const tasting = dish.style === 'fun' && (dish.items || []).length;
@@ -293,37 +303,53 @@ function drizzle(spoons) {
 }
 
 const cache = new Map();
-let localPosters;
-function loadLocalPosters() {
- if (!localPosters) localPosters = new Promise((resolve, reject) => {
-  const script = document.createElement('script');
-  script.src = 'poster-art-data.js';
-  script.onload = resolve;
-  script.onerror = () => { localPosters = null; script.remove(); reject(Error('离线海报图片包未载入')); };
-  document.head.append(script);
- });
- return localPosters;
-}
-async function inline(url) {
- if ('file:' === 'file:') {
-  if(window.artbookInlineImage) return window.artbookInlineImage(url);
-  const images = window.KitchenPortable.images;
-  if (!images[url]) await loadLocalPosters();
-  if (!images[url]) throw Error('离线海报缺少图像：' + url);
-  return images[url];
+async function readAsset(url) {
+ if (/^data:image\//i.test(url)) return url;
+ const asset = new URL(url, document.baseURI);
+ if (asset.origin !== location.origin || !['http:', 'https:'].includes(asset.protocol)) {
+  throw Error('缺少离线菜图：' + url);
  }
- if (!cache.has(url)) cache.set(url, fetch(url).then(r => { if (!r.ok) throw Error('插画素材没载入'); return r.blob() })
-  .then(b => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b) }))
-  .catch(e => { cache.delete(url); throw e }));
+ const response = await fetch(asset.href);
+ if (!response.ok) throw Error('菜图加载失败：' + url);
+ const blob = await response.blob();
+ return new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+ });
+}
+function inline(path) {
+ const url = window.KitchenPortable?.images?.[path] || path;
+ if (!cache.has(url)) {
+  // An outer SVG can decode successfully even if its nested image is corrupt.
+  const pending = readAsset(url).then(async data => {
+   const image = new Image();
+   image.src = data;
+   await image.decode();
+   if (!image.naturalWidth || !image.naturalHeight) throw Error('插画没有尺寸');
+   return data;
+  }).catch(error => { cache.delete(url); throw error; });
+  cache.set(url, pending);
+ }
  return cache.get(url);
 }
 async function svg(dish, opts = {}) {
- let out = markup(dish, opts);
- // 独立 SVG 必须内嵌所有光栅素材，生成的 PNG 才能保留完整菜图。
- const files = [...new Set(Array.from(out.matchAll(/href="((?:assets|artbook\/cutouts)\/[A-Za-z0-9_+\/.-]+\.(?:webp|png|jpg))"/g), m => m[1]))];
- const data = await Promise.all(files.map(inline));
- files.forEach((f, i) => { out = out.split('href="' + f + '"').join('href="' + data[i] + '"') });
- return out;
+ const doc = new DOMParser().parseFromString(markup(dish, opts), 'image/svg+xml');
+ const root = doc.documentElement;
+ if (root.localName !== 'svg' || doc.querySelector('parsererror')) throw Error('菜图结构不可用');
+ // An SVG loaded as an Image cannot load nested external images, even on the same origin.
+ const xlink = 'http://www.w3.org/1999/xlink';
+ await Promise.all(Array.from(root.querySelectorAll('image'), async image => {
+  const src = image.getAttribute('href') || image.getAttributeNS(xlink, 'href');
+  if (!src || src.startsWith('#')) return;
+  const data = await inline(src);
+  image.setAttribute('href', data);
+  if (image.hasAttributeNS(xlink, 'href')) image.setAttributeNS(xlink, 'xlink:href', data);
+ }));
+ root.style.removeProperty('width');
+ root.style.removeProperty('height');
+ return new XMLSerializer().serializeToString(root);
 }
 window.dishArtMarkup = markup;
 window.kitchenArtDataURL = inline;

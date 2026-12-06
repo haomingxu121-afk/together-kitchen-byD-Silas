@@ -18,6 +18,8 @@ shell = (src/'shell.html').read_text()
 archive = re.search(r'<script id="kitchen-preview"[^>]*>([^<]+)', args.base.read_text())
 pack = json.loads(gzip.decompress(base64.b64decode(archive[1])))
 base_scripts = dict(zip(args.order.read_text().splitlines(), pack['scripts']))
+audio_files = sorted((project/'assets/audio').glob('*.mp3'))
+pack['audio'] = {p.stem:'data:audio/mpeg;base64,'+base64.b64encode(p.read_bytes()).decode() for p in audio_files}
 order = (src/'script-order.txt').read_text().splitlines()
 modules = {n:(src/n).read_text() if (src/n).is_file() else base_scripts[n] for n in order}
 css_files = ['style.css','theme-ghibli-apple.css','theme-ghibli-watercolor.css','theme-ghibli-bright-pages.css','theme-kitchen-nav.css','theme-home-mobile.css','theme-demo-route.css','theme-board-shelf.css','theme-kanshan-slip.css']
@@ -27,7 +29,10 @@ pack['copyPack'] = json.loads((project/'kanshan-copy-pack.json').read_text())
 def compact(data):
     return json.dumps(data, ensure_ascii=False, separators=(',',':'))
 compressed = gzip.compress(compact(pack).encode(), compresslevel=8, mtime=0)
-(project/'一起厨房-Step-3-离线版.html').write_text(shell.replace('__PAYLOAD__',base64.b64encode(compressed).decode()))
+opening_art = 'assets/opening/kanshan-cooking.webp'
+opening_bytes = (project/opening_art).read_bytes()
+offline = shell.replace(opening_art, 'data:image/webp;base64,'+base64.b64encode(opening_bytes).decode())
+(project/'一起厨房-Step-3-离线版.html').write_text(offline.replace('__PAYLOAD__',base64.b64encode(compressed).decode()))
 pages = project/'pages'
 files = []
 def emit(name, content):
@@ -39,27 +44,15 @@ def emit(name, content):
         dest.write_text(content)
     files.append(name)
 
+emit(opening_art,opening_bytes)
 for name,uri in pack['images'].items():
     emit(name,base64.b64decode(uri.split(',',1)[1]))
 for bank,folder in [('kitchen-audio-bank.js','assets/sounds'),('assets/soundscape/offline.js','assets/soundscape')]:
     source = modules.pop(bank)
     for key,value in json.loads(source.split('=',1)[1].strip().rstrip(';')).items():
         emit(f'{folder}/{key}.mp3',base64.b64decode(value))
-source = modules['kitchen-sounds.js']
-a=source.index('const data = window.KitchenAudioBank')
-b=source.index('.catch(error =>',a)
-modules['kitchen-sounds.js'] = source[:a]+"""const decoded = fetch('assets/sounds/'+encodeURIComponent(name)+'.mp3')
-        .then(r=>{if(!r.ok)throw Error('缺少音效 '+name);return r.arrayBuffer()})
-        .then(bytes=>context.decodeAudioData(bytes))"""+source[b:]
-source = modules['kitchen-music.js']
-a=source.index('  function fileTracks()')
-b=source.index('  function buffer(',a)
-modules['kitchen-music.js']=source[:a]+"""  async function readAudio(name){
-    const response=await fetch(dir+encodeURIComponent(name)+'.mp3');
-    if(!response.ok)throw Error('缺少音乐 '+name);
-    return ctx.decodeAudioData(await response.arrayBuffer());
-  }
-"""+source[b:]
+for path in audio_files:
+    emit('assets/audio/'+path.name,path.read_bytes())
 # Local sharing uses a compact code inside file:// and a navigable link on Pages.
 modules['design-room.js']=modules['design-room.js'].replace("const localShare='file:'==='file:'","const localShare=location.protocol==='file:'")
 emit('kitchen.js','\n;\n'.join(modules.values()))
@@ -70,6 +63,7 @@ for name,article in pack['recipes'].items():
     emit('reading/'+name,article)
 emit('reading/source-notes.html',pack['sourceNotes'])
 metadata={key:pack[key] for key in ('galleryNames','knowledge','workshop','copyPack')}
+metadata['audio'] = {p.stem:'assets/audio/'+p.name for p in audio_files}
 metadata['images']={key:key for key in pack['images']}
 emit('kitchen-data.json',compact(metadata))
 online = shell.replace("connect-src 'none'","connect-src 'self'").replace("img-src data:", "img-src 'self' data:").replace("media-src data:", "media-src 'self' data:").replace("font-src data:", "font-src 'self' data:")
@@ -80,7 +74,11 @@ online=online[:a]+"""  const loadStyle=name=>new Promise((resolve,reject)=>{
     const link=document.createElement('link');link.rel='stylesheet';link.href=name;
     link.onload=resolve;link.onerror=()=>reject(Error(name));document.head.append(link);
   });
-  const [pack]=await Promise.all([fetch('kitchen-data.json').then(r=>r.json()),..."""+compact(css_files)+""".map(loadStyle)]);
+  const [pack]=await Promise.all([fetch('kitchen-data.json').then(r=>{
+    if(!r.ok)throw Error('kitchen-data.json');
+    progress(30,'食材下锅…',1000);return r.json();
+  }),..."""+compact(css_files)+""".map(loadStyle)]);
+  progress(60,'翻炒中，香味出来啦…',1300);
 """+online[b:]
 online=online.replace("window.self===window.top&&location.protocol==='file:'","window.self===window.top").replace("document.addEventListener('click',e=>{\n   const a=e.target.closest('a[href]')","document.addEventListener('click',async e=>{\n   const a=e.target.closest('a[href]')")
 online=online.replace("const article=source?pack.sourceNotes:pack.recipes[path.split('/').at(-1)];","const name=source?'source-notes.html':path.split('/').at(-1);\n   const article=await fetch('reading/'+encodeURIComponent(name)).then(r=>r.ok?r.text():'').catch(()=>'');")

@@ -274,12 +274,32 @@ function diaryAnswer(day) {
 
 // 画一张问答卡（1080 宽）：问题、看山的回答、这几道菜的食材图、底部来源
 const rr = (x, a, b, w, h, r) => { x.beginPath(); if (x.roundRect) { x.roundRect(a, b, w, h, r); return; } x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); };
-const loadImg = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+async function loadImg(src) {
+  if (!src) return null;
+  const img = new Image();
+  img.src = src;
+  try { await img.decode(); return img; } catch { return null; }
+}
 function wrap(ctx, text, max) {
   const out = [];
   for (const para of String(text).split('\n')) {
+    const start = out.length;
     let line = '';
-    for (const ch of para) { if (ctx.measureText(line + ch).width > max && line) { out.push(line); line = ch; } else line += ch; }
+    // Keep trailing punctuation with its preceding character when wrapping canvas text.
+    const units = para.match(/[^，。！？；：、…）】」』”’][，。！？；：、…）】」』”’]*|[，。！？；：、…）】」』”’]+/gu) || [];
+    for (const unit of units) {
+      if (line && ctx.measureText(line + unit).width > max) { out.push(line); line = ''; }
+      line += unit;
+    }
+    // A short last line can take the preceding whole clause, e.g. “负责陪做饭和夸人。”
+    if (out.length > start && line.length <= 2) {
+      const previous = out[out.length - 1];
+      const tail = previous.match(/^(.+[，、：])([^，、：]+)$/u);
+      if (tail && ctx.measureText(tail[2] + line).width <= max) {
+        out[out.length - 1] = tail[1];
+        line = tail[2] + line;
+      }
+    }
     out.push(line);
   }
   return out;
@@ -300,7 +320,7 @@ async function card(post) {
   for (const l of q) { x.fillText(l, P, y); y += 74; }
   y += 24;
   const facePath = 'assets/chef-face.webp';
-  const face = await loadImg('file:' === 'file:' ? await window.kitchenArtDataURL(facePath) : facePath);
+  const face = await loadImg(await window.kitchenArtDataURL(facePath));
   if (face) { x.save(); x.beginPath(); x.arc(P + 34, y + 30, 34, 0, Math.PI * 2); x.clip(); x.drawImage(face, P, y - 4, 68, 68); x.restore(); }
   x.fillStyle = '#1f2520'; x.font = '700 34px ' + font; x.fillText('看山', P + 88, y + 22);
   x.fillStyle = '#8a8f80'; x.font = '400 28px ' + font; x.fillText('一起厨房里的做饭搭子 · 刚刚', P + 88, y + 62);
