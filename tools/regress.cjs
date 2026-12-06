@@ -23,7 +23,7 @@ await nav('demo');await action('demoSchool');await p.locator('.school-switch [da
 await nav('diary');assert(await p.locator('.jr-page').count());assert.equal(await p.locator('.jr-source-book').count(),0);assert.equal(await p.locator('.plan-history > details.plan-recipe').count(),1);
 await p.locator('.jr-page [data-story=note]').first().click();assert((await p.locator('#story-code').inputValue()).startsWith('#diy='));await p.locator('dialog[open] [data-story=close]').click();
 await nav('book');assert.equal(await p.locator('.lib-stat').count(),2);await action('libOpen','album');assert(await p.locator('.ks-collection').isVisible());
-await nav('garden');assert.match(await p.locator('#gd-wallet').innerText(),/18/);
+await nav('garden');assert.equal(await p.locator('#gd-wallet b').innerText(),'100');
 const stage=p.locator('.gd-map');await stage.waitFor();await p.locator('[data-gd=harvest]').first().click();await p.locator('#gd-wallet .gds-shop-link').click();await p.locator('[data-gd=shelf][data-id=yard]').first().click();await p.locator('[data-gd=exchange][data-id=picnic]').click();console.log('GARDEN',await p.locator('#gd-tools').innerText().then(s=>s.slice(0,100)));
 await p.locator('#gd-tabs [data-id=decor]').click();await p.locator('[data-gd=choose][data-id=picnic]').last().click();const actor=await p.locator('.gl-kanshan').boundingBox();await p.mouse.click(actor.x+actor.width/2,actor.y+actor.height-3);await p.locator('#gd-tabs [data-id=seeds]').click();await p.locator('#gd-ground [data-piece=picnic]').waitFor({state:'attached'});await shot('庭院垫与看山','#gd-view');
 await p.locator('.gd-shed-toggle').click();assert.equal(await p.locator('.gd-shed').getAttribute('data-open'),'false');await p.locator('.gd-shed-toggle').click();

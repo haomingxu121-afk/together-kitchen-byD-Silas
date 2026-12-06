@@ -67,6 +67,7 @@ metadata['audio'] = {p.stem:'assets/audio/'+p.name for p in audio_files}
 metadata['images']={key:key for key in pack['images']}
 emit('kitchen-data.json',compact(metadata))
 online = shell.replace("connect-src 'none'","connect-src 'self'").replace("img-src data:", "img-src 'self' data:").replace("media-src data:", "media-src 'self' data:").replace("font-src data:", "font-src 'self' data:")
+online = online.replace('<html lang="zh-CN"', '<html data-zhihu-api lang="zh-CN"', 1)
 online = re.sub(r'<script id="kitchen-preview".*?</script>', '', online, count=1, flags=re.S)
 a=online.index('  const encoded=')
 b=online.index('  const images=',a)
@@ -89,6 +90,15 @@ online=online[:a]+"""  await new Promise((resolve,reject)=>{const js=document.cr
 # Preload the executable while the theme and tiny configuration are being read.
 online=online.replace('</head>','<link rel="preload" as="script" href="kitchen.js"></head>')
 emit('index.html',online)
+# Ship a single Pages module, including the existing official public-content client.
+entry = project/'server'/'pages.mjs'
+imports, worker = entry.read_text().split('\n', 1)
+module_path = re.fullmatch(r"import \{ zhihuResolve, zhihuFind \} from '([^']+)';", imports)
+if not module_path:
+    raise ValueError('Expected the Pages entry to import the public-content client')
+public_client = re.sub(r'^export ', '', (entry.parent/module_path[1]).read_text(), flags=re.M)
+emit('_worker.js', public_client+'\n'+worker)
+emit('_routes.json', compact({'version':1,'include':['/api/zhihu/*'],'exclude':[]}))
 emit('.nojekyll','')
 with zipfile.ZipFile(project/'pages.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
     for name in sorted(files):

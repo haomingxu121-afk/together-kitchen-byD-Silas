@@ -7921,7 +7921,7 @@ const chat = document.createElement('aside');
 chat.id = 'pet-chat'; chat.className = 'pet-panel'; chat.hidden = true;
 chat.setAttribute('role','dialog'); chat.setAttribute('aria-modal','false'); chat.setAttribute('aria-labelledby','pet-chat-title');
 chat.innerHTML = `<div class="pet-dialog">
- <header class="pet-head"><img class="pet-avatar" src="assets/chef-face.webp" alt=""><h2 class="pet-title" id="pet-chat-title">看山</h2><small class="pet-status"></small>
+ <header class="pet-head" tabindex="0" title="拖动顶栏移动，双击归位" aria-label="移动看山便签。用方向键移动，按 Home 归位。"><img class="pet-avatar" src="assets/chef-face.webp" alt="" draggable="false"><h2 class="pet-title" id="pet-chat-title">看山</h2><small class="pet-status"></small>
  <button type="button" class="pet-bell" data-pet-ui="quiet" aria-label="免打扰" aria-pressed="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4ZM10 20q2 2 4 0"/><path class="bell-slash" d="m3 3 18 18"/></svg></button>
  <button type="button" class="pet-close" data-pet-ui="close" aria-label="关闭看山便签">×</button></header>
  <div class="pet-body"><article class="pet-card" aria-live="polite"></article></div>
@@ -8258,13 +8258,71 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!bubble.hidden&&!ch
 // v25：气泡可以拖开。按住气泡（案板页上按住顶上那道小横条）拖到哪，就放在哪；之后的气泡也出现在那儿。
 function clampBubble(x,y,bw,bh){return {x:Math.round(Math.max(6,Math.min(x,vw()-bw-6))),y:Math.round(Math.max(6,Math.min(y,vh()-bh-6)))}}
 
+const chatHead=chat.querySelector('.pet-head');
+let chatPosition=null, chatDrag=null;
+function positionChat(){
+ if(!chatPosition||chat.hidden)return;
+ chat.classList.add('is-floating');
+ const viewport=window.visualViewport;
+ const left=viewport?.offsetLeft||0, top=viewport?.offsetTop||0;
+ const right=left+(viewport?.width||vw()), bottom=top+(viewport?.height||vh());
+ const tray=document.querySelector('#studio:not([hidden]) .tray-bar:not(.is-folded)');
+ const trayTop=tray?.getBoundingClientRect().top;
+ const floor=trayTop>top&&trayTop<bottom?trayTop-(vw()>760?16:6):bottom-8;
+ const x=Math.max(left+8,Math.min(chatPosition.x,right-chat.offsetWidth-8));
+ const y=Math.max(top+8,Math.min(chatPosition.y,floor-chat.offsetHeight));
+ chat.style.setProperty('--pet-chat-x',x+'px');
+ chat.style.setProperty('--pet-chat-y',y+'px');
+}
+function resetChatPosition(){
+ chatPosition=null;
+ chat.classList.remove('is-floating');
+ chat.style.removeProperty('--pet-chat-x');
+ chat.style.removeProperty('--pet-chat-y');
+ if(visible&&chatOpen)walkTo(dock());
+}
 function visibleChatViewport(){
  const v=window.visualViewport;
  chat.style.setProperty('--pet-key-height',(v?.height||window.innerHeight)+'px');
  chat.style.setProperty('--pet-key-inset',Math.max(0,window.innerHeight-(v?.height||window.innerHeight)-(v?.offsetTop||0))+'px');
+ positionChat();
 }
 window.visualViewport?.addEventListener('resize',visibleChatViewport);
 window.visualViewport?.addEventListener('scroll',visibleChatViewport);
+new ResizeObserver(positionChat).observe(chat);
+chatHead.addEventListener('pointerdown',event=>{
+ if(event.button!==0||!event.isPrimary||event.target.closest('button'))return;
+ const rect=chat.getBoundingClientRect();
+ chatDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top};
+ chatHead.setPointerCapture(event.pointerId);
+});
+chatHead.addEventListener('pointermove',event=>{
+ if(chatDrag?.id!==event.pointerId||chat.hidden)return;
+ const dx=event.clientX-chatDrag.x,dy=event.clientY-chatDrag.y;
+ if(!chatDrag.moved&&Math.hypot(dx,dy)<5)return;
+ chatDrag.moved=true;
+ chat.classList.add('is-chat-dragging');
+ chatPosition={x:chatDrag.left+dx,y:chatDrag.top+dy};
+ positionChat();
+});
+chatHead.addEventListener('lostpointercapture',()=>{
+ const moved=chatDrag?.moved;
+ chatDrag=null;
+ chat.classList.remove('is-chat-dragging');
+ if(moved&&visible&&chatOpen)walkTo(dock());
+});
+chatHead.addEventListener('dblclick',event=>{if(!event.target.closest('button'))resetChatPosition()});
+chatHead.addEventListener('keydown',event=>{
+ if(event.target!==chatHead)return;
+ if(event.key==='Home'){event.preventDefault();resetChatPosition();return;}
+ const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+ if(!direction)return;
+ event.preventDefault();
+ const rect=chat.getBoundingClientRect();
+ chatPosition={x:rect.left+direction[0]*24,y:rect.top+direction[1]*24};
+ positionChat();
+ if(visible&&chatOpen)walkTo(dock());
+});
 // 拖着走：拖到哪就在哪安家（只在电脑上）
 body.addEventListener('pointerdown',e=>{if(e.button!==0||!e.isPrimary)return;freezeWalk();dragging={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:pos.x,oy:pos.y,moved:false};body.setPointerCapture(e.pointerId)});
 body.addEventListener('pointermove',e=>{
@@ -22841,13 +22899,38 @@ function stepNumber(value) {
   return (first?digits.indexOf(first):1)*10+(last?digits.indexOf(last):0);
 }
 
+const webLink = /https?:\/\/[^\s"'<>【】，。；！？（）()[\]]+/gi;
+const creditLine = /^[ \t]*(?:作者[：:][^\n]*|链接[：:][^\n]*https?:\/\/[^\n]*|来源[：:][ \t]*知乎[ \t]*|著作权归作者所有[^\n]*|商业转载请联系作者获得授权[^\n]*|非商业转载请注明出处[^\n]*)$/gm;
+function sourceLayout(input) {
+  return String(input||'').slice(0,12000).replace(/\r\n?/g,'\n')
+    .replace(/(?:^|[ \t]+)(作者[：:][ \t]*[^\n：:]{1,40}?)[ \t]+(?=链接[：:][ \t]*\[?https?:\/\/)/gm,'\n$1\n')
+    .replace(/(来源[：:][ \t]*知乎)[ \t]+(?=著作权归作者所有)/g,'$1\n')
+    .replace(/(?:^|[ \t]+)(-{3,}|\*{3,}|_{3,})[ \t]+(#{1,6}[ \t]+[\u3400-\u9fff]{2,24})(?=[ \t\n]|$)[ \t]*/gm,'\n$1\n$2\n');
+}
+function zhihuLink(value) {
+  for (const token of value.match(webLink) || []) {
+    try {
+      const url = new URL(token.replace(/[.,]+$/, ''));
+      if (!/(^|\.)zhihu\.com$/i.test(url.hostname) || url.username || url.password || url.port) continue;
+      url.protocol = 'https:';
+      return url.href;
+    } catch { /* 忽略不完整的分享链接。 */ }
+  }
+  return '';
+}
+
 // 只信任与知乎分享尾签连在一起的标题。保留用户明确粘贴的编号步骤。
 function shareText(input) {
-  const raw=String(input||'').slice(0,12000);
-  const stripURL=s=>s.replace(/https?:\/\/[^\s"'<>【】，。；！？]+/gi,' ').trim();
-  const signature=/\s+[-—–]\s*[^-—–\n]{1,36}的(?:文章|回答|想法|视频)\s*[-—–]\s*知乎/;
+  const pasted=sourceLayout(input);
+  const attribution=pasted.match(/^[ \t]*作者[：:][ \t]*([^\n]+)/m)?.[1].trim();
+  const cited=pasted.match(/^[ \t]*链接[：:]([^\n]*)/m)?.[1] || '';
+  const url=zhihuLink(cited) || zhihuLink(pasted);
+  const raw=pasted.replace(creditLine,'');
+  const stripURL=s=>s.replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\n]+\)/gi,'$1').replace(webLink,' ').trim();
+  const signature=/\s+[-—–]\s*([^-—–\n]{1,36}?)的(?:文章|回答|想法|视频)\s*[-—–]\s*知乎/;
   const hit=signature.exec(raw);
-  if(!hit)return {title:'',body:stripURL(raw)};
+  const author=clip(attribution||hit?.[1],40);
+  if(!hit)return {title:'',body:stripURL(raw),author,url};
   const prefix=stripURL(raw.slice(0,hit.index));
   const line=prefix.split(/[\n：:。；！]/).filter(x=>x.trim()).at(-1)||'';
   const title=line.replace(/^[\s「“《"【]+|[\s」”》"】]+$/g,'').trim();
@@ -22855,7 +22938,7 @@ function shareText(input) {
   const hasSteps=extract(before).steps.length>0;
   const after=stripURL(raw.slice(hit.index+hit[0].length));
   const bodyBefore = splitDishes(before).length ? before : hasSteps ? before.slice(before.search(/(?:第\s*)?(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*(?:步|[、.．:：)）])/)) : '';
-  return {title:title.slice(0,100),body:[bodyBefore,after].filter(Boolean).join('\n')};
+  return {title:title.slice(0,100),body:[bodyBefore,after].filter(Boolean).join('\n'),author,url};
 }
 
 // 只把能指回原文的标题当作菜名。编号也可能是步骤，食材罗列本身不是菜单。
@@ -22865,8 +22948,40 @@ const generic = /^(?:将|把|取|先|接着|然后|最后|准备|第.步|做法|
 const instruction = /^(?:加|放|倒|撒|铺|淋|挤|拌匀|炒出|留底油|翻面|倒油|爆香|捞出|烧开|煮开)|(?:炒|煎|烤|炖|蒸|煮|焖|炸|拌)(?:软|好|熟|匀|香|散|透|开|黄|酥|脆)(?:后|$)|(?:至|搅匀|加热|腌制|腌好|下锅|沥干|去籽|去核|去壳|泡发|改刀|打碎|切(?:滚刀|薄|厚|小|大|细|丁)|炒糖色|炒出糖色|[两\d]面金黄)/;
 const foodWord = /炒|蒸|炖|煎|烤|煲|焖|烧|拌|烩|焗|酿|卤|炸|糖醋|蒜蓉|鱼香|麻婆|宫保|干锅|干煸|地三鲜|蚂蚁上树|佛跳墙|狮子头|可乐鸡|锅包肉|回锅肉|白灼|白切|酸辣|椒盐|葱油|沙拉|布丁|蛋糕|曲奇|冰淇淋|[汤羹粥饭面饼挞茶饮汁]$/;
 const commonFoods = /西红柿|番茄|洋芋|土豆|牛腩|牛肉|排骨|猪肉|肉沫|肉末|肉丝|肉片|鸡蛋|皮蛋|鸡翅|鸡丁|鸡肉|豆腐|青椒|甜椒|虾仁|虾皮|豆角|四季豆|洋葱|胡萝卜|西兰花|包菜|白菜|青菜|茄子|蘑菇|香菇|西葫芦|木耳|菠菜|黄瓜|丝瓜|冬瓜/g;
+const methodTitle=/^[^\p{L}\p{N}]*(?:做法|制作方法|制作步骤|烹饪步骤|操作步骤)[^\p{L}\p{N}]*$/u;
+const cookingAction=/切|打散|拌匀|搅匀|搅拌|热锅|洗净|焯水|捞出|盛出|装盘|收汁|倒入|倒出|下入|放入|加入|撒上|淋上|翻面|[蒸煮煎炒炖焖炸烤](?:至|到|熟|软|香|匀|透|[\s\d一二三四五六七八九十半])|[大中小]火(?:慢)?[蒸煮煎炒炖焖炸烤]/;
+function methodLayout(text) {
+  return text.replace(/(?:^|[ \t]+)([^\p{L}\p{N}\s]*(?:做法|制作方法|制作步骤|烹饪步骤|操作步骤)[↓：:]+)[ \t]+/gmu,'\n$1\n');
+}
+function sectionText(value) {
+  return value.trim().replace(/(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,})$/, '').trimEnd();
+}
+// 截取到的第一道菜可能缺了标题。只有食材表中的主料和正文中的烹调动作对应时才起显示名。
+function untitledDish(prefix, ingredients, explicitNext) {
+  const text=sectionText(prefix);
+  const layout=methodLayout(text);
+  const list=/^[ \t]*(?:主要食材|主料|食材|用料|原料|材料)[ \t]*[：:][ \t]*([^\n]+)/m.exec(layout);
+  if (!list) return null;
+  const first=list[1].split(/[、,，；;]/)[0];
+  const food=ingredients.filter(x=>first.includes(x)).sort((a,b)=>b.length-a.length)[0] || first.match(commonFoods)?.[0];
+  if (!food) return null;
+  const body=layout.slice(list.index+list[0].length);
+  for (const clause of body.split(/[。！？；，,\n]/)) {
+    const at=clause.indexOf(food);
+    if (at<0) continue;
+    const after=clause.slice(at+food.length).match(/^(?:块|片|丁|丝|段)?(?:用|以)?(?:大火|中小火|中火|小火)?([煎炒蒸烤炖焖煮炸拌])/);
+    const before=clause.slice(0,at).match(/([煎炒蒸烤炖焖煮炸拌])(?:熟|透|香)?(?:嫩|老)?$/);
+    const method=after?.[1]||before?.[1];
+    if (method) return {name:method+food,text,inferredName:true};
+  }
+  const lines=body.trim().split('\n');
+  if (explicitNext && methodTitle.test(lines[0]) && lines.slice(1).some(s=>s.includes(food) && cookingAction.test(s))) {
+    return {name:food,text,inferredName:true};
+  }
+  return null;
+}
 function splitDishes(input, {catalog=[]} = {}) {
-  const text = String(input || '').slice(0, 12000).replace(/\r\n?/g, '\n');
+  const text = sourceLayout(input).replace(creditLine,'');
   if (!text.trim()) return [];
   const ingredients = Array.isArray(catalog) ? catalog.map(x=>x?.name).filter(Boolean) : [];
   const plausible = (name, labelled, explicit=false) => {
@@ -22885,7 +23000,7 @@ function splitDishes(input, {catalog=[]} = {}) {
   const numberedRuns=new Map();
   let active;
   function finish(at) {
-    if (active) { sections.push({name:active.name,text:text.slice(active.start,at).trim()}); active=null; }
+    if (active) { sections.push({name:active.name,text:sectionText(text.slice(active.start,at))}); active=null; }
   }
   for (let i=0;i<offsets.length-1;i++) {
     const start=offsets[i],end=offsets[i+1],line=text.slice(start,end);
@@ -22918,6 +23033,12 @@ function splitDishes(input, {catalog=[]} = {}) {
       numberedRuns.set(family,{n,outer:heading?n:previous?.outer,steps:!!continuing || !heading && (instruction.test(name)||generic.test(name))});
     } else if (heading) numberedRuns.clear();
     if (heading) {
+      if (!active && !sections.length && !menu.length) {
+        const prefix=text.slice(0,start);
+        const explicitNext=/^#{1,6}\s/.test(trimmed) || !!bracket || dishPrefix.test(stripped) || /(?:^|\n)\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(prefix);
+        const inferred=untitledDish(prefix,ingredients,explicitNext);
+        if (inferred) sections.push(inferred);
+      }
       finish(start);
       const rest = bracket?.[2] || colon?.[2];
       active = {name,start:rest ? start+line.lastIndexOf(rest) : end};
@@ -23035,12 +23156,30 @@ function clean(raw) {
     techniques: techs, steps
   };
 }
+// 只从独占一行的做法标题之下读取操作段，遇到下一节或正文说明即结束。
+function methodParagraphs(text) {
+  const lines=methodLayout(String(text||'').replace(/\r\n?/g,'\n')).split('\n');
+  const title=lines.findIndex(line=>methodTitle.test(line));
+  if (title<0) return [];
+  const steps=[];
+  for (const line of lines.slice(title+1).flatMap(s=>s.split(/(?<=[。！？])[ \t]+/))) {
+    const quote=line.trim();
+    if (!quote) continue;
+    if (/^(?:#{1,6}\s|(?:小贴士|提示|作者|链接|来源|食材|材料|用料)\s*[：:])/.test(quote) || !cookingAction.test(quote)) break;
+    steps.push({n:steps.length+1,text:quote,quote});
+  }
+  return steps.length>=2 ? steps : [];
+}
+
 // 从一段原文直接得到 origin（不经过模型）
 function fromText(text, extra = {}) {
   const ex = extract(text);
-  if (!ex.steps.length) return null;
+  const numbered=ex.steps.length>0;
+  const steps=numbered ? ex.steps : methodParagraphs(text);
+  if (!steps.length) return null;
   const techs = techniques(text);
-  return clean({ ...extra, numbered: true, partial: ex.partial, seen: ex.seen, steps: ex.steps, techniques: techs, flavor: extra.flavor || flavorOf(text, techs) });
+  const partial=numbered ? ex.partial : /(?:…|\.{3})$/.test(steps.at(-1).quote);
+  return clean({ ...extra, numbered, partial, seen: ex.seen, steps, techniques: techs, flavor: extra.flavor || flavorOf(text, techs) });
 }
 function coverage(origin,scope='excerpt'){
  const rows=origin?.steps||[],seen=rows.map(s=>s.n),missing=[];
@@ -23098,18 +23237,16 @@ function matchesSource(input,result) {
   return a.hostname===b.hostname&&a.pathname===b.pathname;
 }
 function parse(text) {
-  const raw=String(text||'').slice(0,12000);
-  const match=raw.match(/https?:\/\/[^\s"'<>【】，。；！？]+/i);
-  const url=sourceURL(match?.[0]?.replace(/[),.）]+$/,''));
-  const shared=window.KitchenOrigin.shareText(raw),body=shared.body;
+  const shared=window.KitchenOrigin.shareText(text),body=shared.body,url=shared.url;
   let title=shared.title||body.split(/\n|(?:^|\s)1\s*[、.．]/)[0].replace(/[【】「」\[\]]/g,' ').replace(/[-—|｜]\s*知乎.*$/,'')
     .replace(/[-—]\s*[^-—\s]{1,20}的回答/g,'').replace(/发布于.*$/,'').trim();
+  let sourceTitle=shared.title;
   if(!title&&url){
     const path=new URL(url).pathname;
     const hit=Object.values(KD.sourceMap||{}).find(s=>[s.url,s.readUrl].some(v=>sourceURL(v)&&new URL(v).pathname===path));
-    title=hit?.title||knownTitles[path]||'';
+    sourceTitle=title=hit?.title||knownTitles[path]||'';
   }
-  return {url,title:title.slice(0,100),body};
+  return {url,title:title.slice(0,100),sourceTitle,author:shared.author,body};
 }
 function vesselFor(name,words,kind,drink) {
   if(drink)return 'cup';
@@ -23176,10 +23313,11 @@ function fromModel(data,requested) {
   return {ok:true,url,title:String(src.title||name).slice(0,100),author:String(src.author||'').slice(0,48),name:dish.name,dish,ids,vessel,mapping,origin};
 }
 function fromText(text) {
-  const {url,title,body}=parse(text);
+  return pastedDish(parse(text));
+}
+function pastedDish({url,title,body,author}) {
   const rec=recognize(url,title,body,'pasted');
-  const by=String(text||'').match(/\s+[-—–]\s*([^\n—–-]{1,36}?)的(?:文章|回答)\s*[-—–]\s*知乎/);
-  if(by&&rec.ok){rec.author=by[1].trim();if(rec.origin)rec.origin.author=rec.author;}
+  if(author&&rec.ok){rec.author=author;if(rec.origin)rec.origin.author=author;}
   return rec;
 }
 // v31：原文口味归到厨房里最接近的一种；对照表里加两行，说清做法怎么处理
@@ -23272,9 +23410,8 @@ function recognize(url,title,excerpt,path='excerpt') {
   if(overflow.length)mapping.push({said:overflow.join('、'),to:'超过四样主料，本次未加入',kind:'skip'});
   const missing = MISSING.filter(w => rest.includes(w));
   if (missing.length) mapping.push({ said: missing.join('、'), to: '厨房里没有，已略过', kind: 'skip' });
-  let origin = window.KitchenOrigin?.fromText(excerpt, { ids, path, kind:vessel==='pot' ? (/汤|羹/.test(name.replace(SOUP_NOISE,''))?'汤':'炖菜') : '' });
+  const origin = window.KitchenOrigin?.fromText(excerpt, { ids, path, kind:vessel==='pot' ? (/汤|羹/.test(name.replace(SOUP_NOISE,''))?'汤':'炖菜') : '' });
   importMushroomSauce(dish,words,mapping);
-  if(origin&&!origin.numbered)origin=null;
   if(!dish.technique||origin){const flavor=dish.flavor;applyOrigin(dish, mapping, origin);if(dish.technique)dish.flavor=flavor;}
   for(const row of mapping.filter(x=>x.kind==='ok')){const it=items.find(i=>(hits.filter(h=>h[1]===i.id).map(h=>h[0]).includes(row.said)||row.said===nm(i.id)));if(it)row.to=describeItem(it);}
   return { ok: true, url, title, name, dish, ids, vessel, mapping, origin, why: '从「' + title.slice(0, 30) + '」里认出' + ids.map(nm).join('、') + (mk ? '，按' + mk[0] + '来做' : '') + '。' };
@@ -23456,6 +23593,9 @@ async function open(post) {
   });
   dlg.addEventListener('close', () => { clearTimeout(timer); revision++; if (url) URL.revokeObjectURL(url); dlg.remove(); if (activeDialog === dlg) activeDialog = null; });
 }
+function canReadZhihu() {
+  return document.documentElement.hasAttribute('data-zhihu-api') && /^https?:$/.test(location.protocol) && navigator.onLine !== false;
+}
 let pendingImport=null;
 
 function cancelImport(){pendingImport?.cancel()}
@@ -23471,7 +23611,7 @@ function previewImport(text,confirm,roomLeft=()=>8){
  const supplement=dialog.querySelector('[data-import-supplement]'),extra=dialog.querySelector('[data-import-extra]'),extraStatus=dialog.querySelector('[data-import-extra-status]');
  const controller=new AbortController();
  let chosen,choices=[],finished=false,manual=false;
- const networkNote='以下内容来自这条知乎链接。';
+ const networkNote='已读到知乎返回的摘要。可核对原句，也可在下方补充完整做法。';
  function cancel(){if(finished)return;finished=true;controller.abort();if(dialog.open)dialog.close();dialog.remove();if(pendingImport?.dialog===dialog)pendingImport=null}
  function makeMenu(rows,source,basis){
    if(!source?.url||!Array.isArray(rows))return null;
@@ -23482,12 +23622,13 @@ function previewImport(text,confirm,roomLeft=()=>8){
      seen.add(name);
      const excerpt=String(row.text||'').slice(0,12000);
      const rec=recognize(source.url,name,excerpt,basis==='pasted'?'pasted':'excerpt');
-     rec.title=source.title||name;
+     rec.title=source.title||'查看知乎原文';
+     rec.name=name;
      if(rec.ok){
-       rec.name=rec.dish.name;
+       rec.dish.name=name;
        if(rec.origin){rec.origin.author=source.author||'';if(basis==='excerpt')rec.origin.partial=true;}
      }
-     menu.push({...rec,sourceBasis:excerpt?basis:'title'});
+     menu.push({...rec,inferredName:!!row.inferredName,sourceBasis:excerpt?basis:'title'});
    }
    return menu.length>=2?{menu,source,basis,selected:new Set()}:null;
  }
@@ -23520,28 +23661,33 @@ function previewImport(text,confirm,roomLeft=()=>8){
    const saidLabel=basis==='title'?'菜名提到':basis==='pasted'?'片段提到':'摘要提到';
    return points+'<p data-src="'+(p.sourceMeasured?'verified':'kitchen')+'">'+esc(basisNote)+'</p>'+ '<table class="zh-map"><thead><tr><th>'+saidLabel+'</th><th>厨房里</th></tr></thead><tbody>'+(rec.mapping||[]).map(m=>'<tr class="is-'+esc(m.kind)+'"><td data-label="'+saidLabel+'">'+esc(m.said)+'</td><td data-label="厨房里">'+esc(m.to)+'</td></tr>').join('')+'</tbody></table>'+originPreview(rec);
  }
+ function menuItem(rec,index){
+   const summary=rec.ok?rec.ids.map(nm).join('、'):'厨房里暂时没有匹配的食材';
+   const detail=rec.ok?'<details><summary>看食材和做法</summary>'+mapping(rec,rec.sourceBasis)+'</details>':'';
+   const selected=chosen.selected.has(index)?' checked':'';
+   return '<div class="zh-menu-item"><label><input type="checkbox" data-import-dish value="'+index+'"'+selected+(rec.ok?'':' disabled')+'>'+
+     '<span><strong>'+esc(rec.name)+'</strong><small>'+(rec.inferredName?'按做法暂拟菜名 · ':'')+esc(summary)+'</small></span></label>'+detail+'</div>';
+ }
  function render(note,index=0){
    if(finished)return;
    chosen=choices[index];const rec=chosen?.dish,menu=chosen?.menu,source=chosen?.source;
    const matched=menu?menu.some(r=>r.ok):rec?.ok;
    window.KitchenSound?.play(matched?'resolve-ok':'resolve-fail');
    const select=choices.length>1?'<label class="zh-field">选一条回答<select data-import-pick>'+choices.map((c,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>'+esc(c.basis==='pasted'?'你粘贴的片段':c.source.author||c.source.title)+' · '+esc(c.menu?c.menu.length+' 道菜':c.dish?.ok?c.dish.name:'暂未识别')+'</option>').join('')+'</select></label>':'';
-   const results=menu?'<fieldset class="zh-menu"><legend>这篇提到 '+menu.length+' 道菜，想做哪几道？</legend>'+menu.map((r,i)=>'<div class="zh-menu-item"><label><input type="checkbox" data-import-dish value="'+i+'" '+(chosen.selected.has(i)?'checked':'')+' '+(r.ok?'':'disabled')+'><span><strong>'+esc(r.name)+'</strong><small>'+esc(r.ok?r.ids.map(nm).join('、'):'厨房里暂时没有匹配的食材')+'</small></span></label>'+(r.ok?'<details><summary>看食材和做法</summary>'+mapping(r,r.sourceBasis)+'</details>':'')+'</div>').join('')+'</fieldset>':rec?.ok?'<h3>'+esc(rec.name)+'</h3>'+mapping(rec,chosen.basis):'<p>'+esc(parsed.url?'可以把原文里的菜名或做法粘贴在下面，看山会逐道识别。':rec?.why||'请先粘贴知乎链接。')+'</p>';
+   const results=menu?'<fieldset class="zh-menu"><legend>这篇提到 '+menu.length+' 道菜，想做哪几道？</legend>'+menu.map(menuItem).join('')+'</fieldset>':rec?.ok?'<h3>'+esc(rec.name)+'</h3>'+mapping(rec,chosen.basis):'<p>'+esc(parsed.url?'可以把原文里的菜名或做法粘贴在下面，看山会逐道识别。':rec?.why||'请先粘贴知乎链接。')+'</p>';
    body.innerHTML='<p class="zh-hint">'+esc(note)+'</p>'+select+results+(source?'<a class="pet-cite" target="_blank" rel="noopener noreferrer" href="'+esc(source.url)+'">原文 · '+esc([source.author,source.title||'打开知乎'].filter(Boolean).join(' · '))+' ↗</a>'+(source.excerpt?'<details class="zh-excerpt"><summary>看原文摘要</summary><blockquote>'+esc(source.excerpt.slice(0,600))+'</blockquote></details>':''):'');
    supplement.hidden=!parsed.url;supplement.open=!!parsed.url&&!matched;
    updateCount();
  }
- function localEntry(input,source){
-   const local=parse(input);
+ function localEntry(local,previous){
+   const source=local.url?{url:local.url,title:local.sourceTitle||previous?.title||'知乎原文',author:local.author||previous?.author||''}:null;
    const found=splitMenu(local.body,source,'pasted')||splitMenu(local.title,source,'pasted');
-   if(found){
-     if(source&&source.title===local.title&&!window.KitchenOrigin.shareText(input).title)found.source={...source,title:'粘贴的知乎原文'};
-     for(const row of found.menu)row.title=found.source.title||row.name;
-     return found;
-   }
-   const rec=fromText(input);
+   if(found)return found;
+   const rec=pastedDish(local);
+   if(source && rec.ok)rec.title=local.sourceTitle||previous?.title||rec.name;
    return {dish:rec,basis:rec.origin||rec.dish?.reading?'pasted':'title',source};
  }
+ const pasted=localEntry(parsed);
  function offlineMenu(){
    if(!parsed.url)return null;
    const key=new URL(parsed.url);key.search='';key.hash='';
@@ -23550,12 +23696,11 @@ function previewImport(text,confirm,roomLeft=()=>8){
    return known&&makeMenu(known.dishes,{url:key.href,title:known.title,author:known.author},'excerpt');
  }
  function fallback(note){
-   const source=parsed.url?{url:parsed.url,title:parsed.title}:null;
-   const local=localEntry(text,source),known=offlineMenu();
-   if(known&&!local.menu&&!local.dish?.origin){
+   const known=offlineMenu();
+   if(known&&pasted.basis==='title'){
      choices=[known];render('这篇的菜名已收录，可离线选择。');return;
    }
-   choices=[local];render(local.menu||local.dish?.origin?'按你粘贴的内容逐道核对。':note);
+   choices=[pasted];render(pasted.basis==='pasted'?'按你粘贴的内容核对。':note);
  }
  pendingImport={text,dialog,cancel};
  dialog.addEventListener('close',cancel);dialog.addEventListener('cancel',cancel);
@@ -23572,10 +23717,13 @@ function previewImport(text,confirm,roomLeft=()=>8){
    if(e.target.closest('[data-import-parse]')){
      const value=extra.value.trim();
      if(!value){extraStatus.textContent='先粘贴一个菜名或一段原文。';extra.focus();return;}
+     const source=chosen?.source||pasted.source;
+     const local=parse(value);
+     if(local.url&&!matchesSource(source.url,local.url)){
+       extraStatus.textContent='这段文字附有另一篇的链接。请点「换一条链接」单独导入。';return;
+     }
      manual=true;controller.abort();
-     const source=chosen?.source||{url:parsed.url,title:parsed.title};
-     const entry=localEntry(source.url+'\n'+value,{...source,title:source.title||'你补充的知乎原文'});
-     if(!entry.menu&&entry.dish.ok)entry.dish.title=source.title||entry.dish.name;
+     const entry=localEntry({...local,url:local.url||source.url},source);
      choices=[entry];extraStatus.textContent='';render('根据你为这条链接补充的内容识别。');return;
    }
    if(e.target===ok&&!ok.disabled){
@@ -23588,92 +23736,47 @@ function previewImport(text,confirm,roomLeft=()=>8){
  });
  document.body.append(dialog);dialog.showModal();
  if(!parsed.url){fallback('请提供知乎链接');return}
- if(window.KITCHEN_AI?.disabled||!/^https?:$/.test('file:')){fallback('当前离线，可用已收录的链接或粘贴原文。');return}
- async function request(route,payload,ms) {
-   const attempt=new AbortController();
-   const cancelAttempt=()=>attempt.abort();
-   if(controller.signal.aborted)return null;
-   controller.signal.addEventListener('abort',cancelAttempt,{once:true});
-   const timer=setTimeout(cancelAttempt,ms);
-   try {
-     const res=await fetch('/api/zhihu/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:attempt.signal});
-     return res.ok?await res.json():null;
-   }catch{return null;}
-   finally {clearTimeout(timer);controller.signal.removeEventListener('abort',cancelAttempt);}
+ if(pasted.menu){
+   choices=[pasted];render('根据你粘贴的原文识别。');return;
  }
- async function importAnswer(url,title) {
-   const data=await request('import',{url,title,catalog},55000);
-   if(data?.mode==='multi'&&matchesSource(url,data.source?.url)){
-     const src=data.source,source={url:sourceURL(src.url),title:String(src.title||title||'知乎原文').slice(0,160),author:String(src.author||'').slice(0,48),excerpt:String(src.excerpt||'').slice(0,4000)};
-     const menu=makeMenu(data.candidates,source,'excerpt');
-     if(menu)return menu;
-   }
-   if(data?.source?.excerpt&&matchesSource(url,data.source.url)){
-     const src=data.source,source={url:sourceURL(src.url),title:String(src.title||title||'知乎原文').slice(0,160),author:String(src.author||'').slice(0,48)};
-     const menu=splitMenu(src.excerpt,source,'excerpt');
-     if(menu)return menu;
-   }
-   const rec=data&&fromModel(data,url);
-   return rec?{basis:'excerpt',source:{url:rec.url,title:rec.title,author:rec.author,excerpt:String(data.source.excerpt||'').slice(0,4000)},dish:rec}:null;
- }
- async function enrich(index) {
-   const entry=choices[index];
-   if(!entry||entry.checked)return;
-   entry.checked=true;
-   const result=await importAnswer(entry.source.url,entry.source.title);
-   if(!finished&&!manual&&choices[index]===entry&&result){
-     if(entry.menu&&!result.menu)return;
-     if(entry.selected?.size){
-       const names=new Set([...entry.selected].map(i=>entry.menu[i].name));
-       result.menu.forEach((r,i)=>{if(r.ok&&names.has(r.name))result.selected.add(i);});
-     }
-     choices[index]=result;result.checked=true;
-     if(chosen===entry)render(networkNote,index);
-   }
- }
+ if(!canReadZhihu()){fallback('当前离线，可用已收录的链接或粘贴原文。');return}
  function selectAnswer(index) {
    const entry=choices[index];
    render(entry?.basis==='pasted'?'按你粘贴的片段提取，可打开链接核对。':networkNote,index);
-   if(entry?.basis!=='pasted'&&!manual)void enrich(index);
- }
- function offerPasted() {
-   const local=localEntry(text,{url:parsed.url,title:parsed.title||'粘贴的知乎原文'});
-   if(!local.menu&&!local.dish.origin)return;
-   const signature=c=>c.menu?c.menu.map(r=>[r.name,r.origin?.steps]):c.dish?.origin?.steps;
-   if(choices.some(c=>JSON.stringify(signature(c))===JSON.stringify(signature(local))))return;
-   local.checked=true;choices.push(local);
  }
  supplement.hidden=false;body.textContent='看山在读这条回答…';
+ const timer=setTimeout(()=>controller.abort(),18000);
  (async()=>{
-   const question=/^\/question\/\d+\/?$/.test(new URL(parsed.url).pathname);
-   const model=await importAnswer(parsed.url,parsed.title);
+   const response=await fetch('/api/zhihu/resolve',{
+     method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({url:parsed.url,title:parsed.title}),signal:controller.signal
+   });
+   const data=await response.json().catch(()=>null);
    if(finished||manual)return;
-   if(model&&!question){model.checked=true;choices=[model];offerPasted();render(networkNote);return;}
-   const data=await request('resolve',{url:parsed.url,title:parsed.title},8000);
-   if(finished||manual)return;
-   if(data?.provider!=='zhihu'){
-     if(model){model.checked=true;choices=[model];offerPasted();render(networkNote);return;}
-     fallback('暂未读到知乎原文，按粘贴的菜名匹配。');return;
+   if(!response.ok||data?.provider!=='zhihu'){
+     const note=data?.code==='not_configured'?'此站尚未配置知乎读取服务':
+       response.status===403?'知乎读取未获授权':
+       response.status===429?'知乎读取次数暂时受限':'暂时无法读取这条知乎链接';
+     fallback(note+'，可以在下方粘贴原文继续。');return;
    }
    const cards=(Array.isArray(data.sources)?data.sources:[]).filter(c=>c?.title&&matchesSource(parsed.url,c.url)).slice(0,6);
    choices=cards.map(c=>{
-     const source={url:sourceURL(c.url),title:String(c.title).slice(0,160),author:String(c.author||'').slice(0,48),excerpt:String(c.excerpt||'').slice(0,4000)};
+     const source={url:sourceURL(c.url),title:String(c.title).slice(0,160),author:String(c.author||'').slice(0,48),excerpt:String(c.excerpt||'').slice(0,12000)};
      const menu=splitMenu(source.excerpt,source,'excerpt');
      if(menu)return menu;
      const dish=recognize(source.url,source.title,source.excerpt,'excerpt');
-     if(dish.origin)dish.origin.author=source.author;
+     if(dish.origin){
+       dish.origin.author=source.author;
+       if(c.truncated)dish.origin.partial=true;
+     }
      return {basis:source.excerpt?'excerpt':'title',source,dish};
    });
-   if(model){
-     model.checked=true;
-     const at=choices.findIndex(choice=>choice.source.url===model.source.url||matchesSource(model.source.url,choice.source.url));
-     if(at<0)choices.unshift(model);else choices[at]=model;
-   }
-   offerPasted();
-   if(!choices.length){fallback('这条链接没有可用摘要，按粘贴的菜名匹配。');return;}
+   if(!choices.length){fallback('知乎没有返回与这条链接对应的摘要，可以在下方粘贴原文。');return;}
+   if(pasted.basis==='pasted'&&pasted.dish?.ok)choices.push(pasted);
    const first=Math.max(0,choices.findIndex(c=>c.menu||c.dish?.ok));
-   if(question)selectAnswer(first);else render(networkNote,first);
- })().catch(()=>{if(!finished&&!manual)fallback('按你粘贴的内容匹配。');});
+   selectAnswer(first);
+ })().catch(()=>{if(!finished&&!manual)fallback('暂时无法读取知乎，可以在下方粘贴原文继续。')})
+   .finally(()=>clearTimeout(timer));
 
 }
 
@@ -23691,7 +23794,7 @@ document.addEventListener('kitchen-preview-form',async event=>{
  if(!query&&!items.length){target.textContent='先输入菜名或在案板上选择食材。';return;}
  findRuns.get(form)?.abort();const run=new AbortController();findRuns.set(form,run);
  const external='<a href="https://www.zhihu.com/search?type=content&amp;q='+encodeURIComponent([query,...items.map(nm),'做法'].join(' '))+'" target="_blank" rel="noopener noreferrer">到知乎搜索 ↗</a>';
- if(window.KITCHEN_AI?.disabled||!/^https?:$/.test('file:')){target.innerHTML='离线版可在下面粘贴原文和链接。 '+external;return;}
+ if(!canReadZhihu()){target.innerHTML='离线版可在下面粘贴原文和链接。 '+external;return;}
  target.textContent='正在知乎查找菜谱…';const timer=setTimeout(()=>run.abort(),12000);
  try{
   const response=await fetch('/api/zhihu/find',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,items,vessel:form.dataset.vessel}),signal:run.signal});
@@ -27315,7 +27418,7 @@ function load(){
  try{value=JSON.parse(raw)}catch{}
  if(value?.v!==1){
   const list=entries();
-  st={v:1,growthVersion:2,tickets:18,seeds:{bokchoy:1},quick:1,plots:Array(6).fill(null),basket:{},mbasket:{},dex:{},pick:'bokchoy',daily:{day:day(),acted:0,table:0},
+  st={v:1,growthVersion:2,tickets:100,seeds:{bokchoy:1},quick:1,plots:Array(6).fill(null),basket:{},mbasket:{},dex:{},pick:'bokchoy',daily:{day:day(),acted:0,table:0},
    base:{stamps:stamps(),stars:stars(),seen:list.map(r=>r.id)},receipts:{},log:[]};
   // One welcome harvest makes the first visit playable while the player's seeds grow.
   st.plots[0]={id:'bokchoy',at:Date.now()-6*HOUR,boost:0,waters:0,roll:1,kind:'gold',done:1,mut:'',gift:true};

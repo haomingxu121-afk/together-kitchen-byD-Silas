@@ -47,9 +47,7 @@ html.ga-theme .pet-panel :is(.pet-grip, .pet-resize, .pet-expand, .pet-maximize,
   display: none !important;
 }
 
-/* 桌面：右下停靠
-   定位与尺寸用 !important —— 拖拽 / 缩放手柄已隐藏，
-   但旧会话可能在元素上留有内联 top/left/width/height，需一并压住 */
+/* 桌面默认停靠在右下角。 */
 html.ga-theme .pet-panel {
   position: fixed !important;
   top: auto !important;
@@ -563,4 +561,38 @@ html.ga-theme .pet-panel .pet-foot {grid-template-columns:minmax(0,1fr);justify-
 @media(max-width:760px) and (max-height:650px) {
  html.ga-theme .pet-panel .pet-dialog {overflow-y:auto;overscroll-behavior:contain;}
  html.ga-theme .pet-panel .pet-body {flex:none;overflow:visible;}
+}
+
+.pet-panel .pet-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pet-panel .pet-head:focus-visible { outline: 2px solid var(--pine); outline-offset: -3px; }
+.pet-panel.is-chat-dragging .pet-head { cursor: grabbing; }
+html.ga-theme .pet-panel.is-chat-dragging { animation: none; }
+
+#pet-chat.is-floating {
+  left: var(--pet-chat-x, 8px) !important;
+  top: var(--pet-chat-y, 8px) !important;
+  right: auto !important;
+  bottom: auto !important;
+}
+@media (max-width: 760px) {
+  .pet-panel .pet-head::after {
+    content: "";
+    position: absolute;
+    inset: 3px 0 auto;
+    margin-inline: auto;
+    border-radius: 999px;
+    width: 24px;
+    height: 2px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  #pet-chat.is-floating {
+    width: min(320px, calc(100vw - 16px)) !important;
+    border-radius: 22px;
+  }
 }

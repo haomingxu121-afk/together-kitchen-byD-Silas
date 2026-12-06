@@ -54,7 +54,7 @@ const chat = document.createElement('aside');
 chat.id = 'pet-chat'; chat.className = 'pet-panel'; chat.hidden = true;
 chat.setAttribute('role','dialog'); chat.setAttribute('aria-modal','false'); chat.setAttribute('aria-labelledby','pet-chat-title');
 chat.innerHTML = `<div class="pet-dialog">
- <header class="pet-head"><img class="pet-avatar" src="assets/chef-face.webp" alt=""><h2 class="pet-title" id="pet-chat-title">看山</h2><small class="pet-status"></small>
+ <header class="pet-head" tabindex="0" title="拖动顶栏移动，双击归位" aria-label="移动看山便签。用方向键移动，按 Home 归位。"><img class="pet-avatar" src="assets/chef-face.webp" alt="" draggable="false"><h2 class="pet-title" id="pet-chat-title">看山</h2><small class="pet-status"></small>
  <button type="button" class="pet-bell" data-pet-ui="quiet" aria-label="免打扰" aria-pressed="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4ZM10 20q2 2 4 0"/><path class="bell-slash" d="m3 3 18 18"/></svg></button>
  <button type="button" class="pet-close" data-pet-ui="close" aria-label="关闭看山便签">×</button></header>
  <div class="pet-body"><article class="pet-card" aria-live="polite"></article></div>
@@ -391,13 +391,71 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!bubble.hidden&&!ch
 // v25：气泡可以拖开。按住气泡（案板页上按住顶上那道小横条）拖到哪，就放在哪；之后的气泡也出现在那儿。
 function clampBubble(x,y,bw,bh){return {x:Math.round(Math.max(6,Math.min(x,vw()-bw-6))),y:Math.round(Math.max(6,Math.min(y,vh()-bh-6)))}}
 
+const chatHead=chat.querySelector('.pet-head');
+let chatPosition=null, chatDrag=null;
+function positionChat(){
+ if(!chatPosition||chat.hidden)return;
+ chat.classList.add('is-floating');
+ const viewport=window.visualViewport;
+ const left=viewport?.offsetLeft||0, top=viewport?.offsetTop||0;
+ const right=left+(viewport?.width||vw()), bottom=top+(viewport?.height||vh());
+ const tray=document.querySelector('#studio:not([hidden]) .tray-bar:not(.is-folded)');
+ const trayTop=tray?.getBoundingClientRect().top;
+ const floor=trayTop>top&&trayTop<bottom?trayTop-(vw()>760?16:6):bottom-8;
+ const x=Math.max(left+8,Math.min(chatPosition.x,right-chat.offsetWidth-8));
+ const y=Math.max(top+8,Math.min(chatPosition.y,floor-chat.offsetHeight));
+ chat.style.setProperty('--pet-chat-x',x+'px');
+ chat.style.setProperty('--pet-chat-y',y+'px');
+}
+function resetChatPosition(){
+ chatPosition=null;
+ chat.classList.remove('is-floating');
+ chat.style.removeProperty('--pet-chat-x');
+ chat.style.removeProperty('--pet-chat-y');
+ if(visible&&chatOpen)walkTo(dock());
+}
 function visibleChatViewport(){
  const v=window.visualViewport;
  chat.style.setProperty('--pet-key-height',(v?.height||window.innerHeight)+'px');
  chat.style.setProperty('--pet-key-inset',Math.max(0,window.innerHeight-(v?.height||window.innerHeight)-(v?.offsetTop||0))+'px');
+ positionChat();
 }
 window.visualViewport?.addEventListener('resize',visibleChatViewport);
 window.visualViewport?.addEventListener('scroll',visibleChatViewport);
+new ResizeObserver(positionChat).observe(chat);
+chatHead.addEventListener('pointerdown',event=>{
+ if(event.button!==0||!event.isPrimary||event.target.closest('button'))return;
+ const rect=chat.getBoundingClientRect();
+ chatDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top};
+ chatHead.setPointerCapture(event.pointerId);
+});
+chatHead.addEventListener('pointermove',event=>{
+ if(chatDrag?.id!==event.pointerId||chat.hidden)return;
+ const dx=event.clientX-chatDrag.x,dy=event.clientY-chatDrag.y;
+ if(!chatDrag.moved&&Math.hypot(dx,dy)<5)return;
+ chatDrag.moved=true;
+ chat.classList.add('is-chat-dragging');
+ chatPosition={x:chatDrag.left+dx,y:chatDrag.top+dy};
+ positionChat();
+});
+chatHead.addEventListener('lostpointercapture',()=>{
+ const moved=chatDrag?.moved;
+ chatDrag=null;
+ chat.classList.remove('is-chat-dragging');
+ if(moved&&visible&&chatOpen)walkTo(dock());
+});
+chatHead.addEventListener('dblclick',event=>{if(!event.target.closest('button'))resetChatPosition()});
+chatHead.addEventListener('keydown',event=>{
+ if(event.target!==chatHead)return;
+ if(event.key==='Home'){event.preventDefault();resetChatPosition();return;}
+ const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+ if(!direction)return;
+ event.preventDefault();
+ const rect=chat.getBoundingClientRect();
+ chatPosition={x:rect.left+direction[0]*24,y:rect.top+direction[1]*24};
+ positionChat();
+ if(visible&&chatOpen)walkTo(dock());
+});
 // 拖着走：拖到哪就在哪安家（只在电脑上）
 body.addEventListener('pointerdown',e=>{if(e.button!==0||!e.isPrimary)return;freezeWalk();dragging={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:pos.x,oy:pos.y,moved:false};body.setPointerCapture(e.pointerId)});
 body.addEventListener('pointermove',e=>{

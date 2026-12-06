@@ -13,20 +13,37 @@
 
 ```
 .
-├── index.html              入口页
-├── kitchen.js              主程序（2.2MB，含全部业务模块）
+├── index.html              入口页（<html data-zhihu-api> 开启知乎导入）
+├── kitchen.js              主程序（2.19MB，含全部业务模块）
 ├── kitchen-data.json       食谱、食材与音频清单
 ├── style.css               主样式
 ├── theme-*.css             主题皮肤（8 套）
+├── _worker.js              Cloudflare Pages Function：/api/zhihu/* 代理
+├── _routes.json            Pages 路由声明（只接管 /api/zhihu/*）
 ├── assets/                 食材、菜品、场景图片（webp）+ 音频
 │   ├── audio/              背景音乐与音效（10 个 mp3，5.4MB）
 │   └── opening/            开场插画
 ├── artbook/                图鉴素材（cutouts / layers）
 ├── reading/                本地食谱与资料页（375 页）
+├── server/                 知乎代理的服务端适配
+│   ├── pages.mjs           Cloudflare Pages 入口
+│   └── cloudbase/          CloudBase 云函数适配（index.js + pack.py）
 ├── src/                    源码模块（39 个 .js，未压缩）
-├── tools/                  构建与回归脚本（16 个）
+├── tools/                  构建与回归脚本（20 个）
 └── docs/                   验收报告、产品介绍
 ```
+
+## 知乎导入接口
+
+`_worker.js` 把 `/api/zhihu/{find,resolve,import}` 转发到 `developer.zhihu.com`，
+需要平台侧环境变量 **`ZHIHU_ACCESS_SECRET`** 才能工作：
+
+- **Cloudflare Pages**：Settings → Environment variables 添加该变量，直接部署本目录即可
+- **CloudBase 云函数**：用 `server/cloudbase/pack.py` 打包，入口 `index.main`，Node.js 20+，
+  另需 `KITCHEN_ALLOWED_ORIGINS` 指定站点域名
+
+未配置时接口返回 `503 {code:'not_configured'}`，前端会自动降级为「粘贴原文」模式，
+不影响其余功能。
 
 ## 本地运行
 
