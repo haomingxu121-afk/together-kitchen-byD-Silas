@@ -1,4 +1,4 @@
-<!doctype html><html data-zhihu-api lang="zh-CN" class="ga-theme"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#faf6eb"><meta http-equiv="Content-Security-Policy" content="connect-src 'self'; object-src 'none'; form-action 'none'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:;"><title>一起厨房 · 水彩厨房</title><link rel="icon" href="data:,"><style>
+<!doctype html><html data-zhihu-api="https://passing-buzzard-d8f548ska11577b0-1408432768.ap-shanghai.app.tcloudbase.com" lang="zh-CN" class="ga-theme"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#faf6eb"><meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://passing-buzzard-d8f548ska11577b0-1408432768.ap-shanghai.app.tcloudbase.com; object-src 'none'; form-action 'none'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:;"><title>一起厨房 · 水彩厨房</title><link rel="icon" href="data:,"><style>
 body{margin:0;background:#f8f4eb}
 #preview-load{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;background:#f8f4eb;color:#30483b;font:16px/1.4 system-ui;text-align:center;transition:opacity .35s}
 #preview-load .load-art{position:relative;width:min(100vw,100vh,640px);width:min(100vw,100svh,640px);aspect-ratio:1;background:#f8f4eb}
@@ -14,7 +14,7 @@ body{margin:0;background:#f8f4eb}
 @media(prefers-reduced-motion:reduce){#preview-load .vapor path{animation:none;opacity:0}}
 #preview-load.ready{opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){#preview-load{transition:none}}
-</style><link rel="preload" as="script" href="kitchen.js"></head><body><svg width="0" height="0" aria-hidden="true" focusable="false"
+</style><link rel="preload" as="script" href="kitchen.js?v=c7fd8dfc087f"></head><body><svg width="0" height="0" aria-hidden="true" focusable="false"
         style="position:absolute;width:0;height:0;overflow:hidden">
      <defs>
        <filter id="wc-edge" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
@@ -68,8 +68,6 @@ body{margin:0;background:#f8f4eb}
    });
   }
   await paint();
-  // Network hiccups should degrade the experience, never block it: retry a few
-  // times, then carry on with whatever we got.
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const fetchRetry=async(url,tries=3)=>{
     let last;
@@ -101,9 +99,9 @@ body{margin:0;background:#f8f4eb}
     };
     document.head.append(link);
   });
-  const [pack]=await Promise.all([fetchRetry('kitchen-data.json').then(r=>{
+  const [pack]=await Promise.all([fetchRetry('kitchen-data.json?v=40c4189d331a').then(r=>{
     progress(30,'食材下锅…',1000);return r.json();
-  }),...["style.css","theme-ghibli-apple.css","theme-ghibli-watercolor.css","theme-ghibli-bright-pages.css","theme-kitchen-nav.css","theme-home-mobile.css","theme-demo-route.css","theme-board-shelf.css","theme-kanshan-slip.css"].map(name=>loadStyle(name))]);
+  }),...["style.css?v=1d1b5153b4ef","theme-ghibli-apple.css?v=a0ed8fbce0f3","theme-ghibli-watercolor.css?v=1ab121684690","theme-ghibli-bright-pages.css?v=e9f047d06c2c","theme-kitchen-nav.css?v=cffd7081a081","theme-home-mobile.css?v=b4f24919369c","theme-demo-route.css?v=e5b55d6a0b14","theme-board-shelf.css?v=0c3c48c6b2df","theme-kanshan-slip.css?v=2a450280aaf9"].map(name=>loadStyle(name))]);
   progress(60,'翻炒中，香味出来啦…',1300);
   const images=pack.images;
   window.KitchenAudioFiles=pack.audio;
@@ -261,7 +259,7 @@ body{margin:0;background:#f8f4eb}
   },true);
   progress(90,'马上出锅…',1000);
   await paint();
-  await new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='kitchen.js';js.onload=resolve;js.onerror=reject;document.body.append(js)});
+  await new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='kitchen.js?v=c7fd8dfc087f';js.onload=resolve;js.onerror=reject;document.body.append(js)});
   if(!window.KitchenRoom)throw Error('案板未就绪');
   progress(100,'开饭咯！',700);
   await presentation;
