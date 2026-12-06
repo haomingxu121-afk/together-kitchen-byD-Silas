@@ -68,14 +68,42 @@ body{margin:0;background:#f8f4eb}
    });
   }
   await paint();
-  const loadStyle=name=>new Promise((resolve,reject)=>{
-    const link=document.createElement('link');link.rel='stylesheet';link.href=name;
-    link.onload=resolve;link.onerror=()=>reject(Error(name));document.head.append(link);
+  // Network hiccups should degrade the experience, never block it: retry a few
+  // times, then carry on with whatever we got.
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const fetchRetry=async(url,tries=3)=>{
+    let last;
+    for(let i=0;i<tries;i++){
+      try{
+        const res=await fetch(i?url+'?retry='+i:url);
+        if(res.ok)return res;
+        last=Error(url+' '+res.status);
+      }catch(error){last=error;}
+      if(i<tries-1)await wait(300*(i+1));
+    }
+    throw last||Error(url);
+  };
+  const loadStyle=(name,attempt=0)=>new Promise(resolve=>{
+    const link=document.createElement('link');link.rel='stylesheet';
+    link.href=attempt?name+'?retry='+attempt:name;
+    let settled=false;
+    link.onload=()=>{if(settled)return;settled=true;resolve(name);};
+    link.onerror=()=>{
+      if(settled)return;settled=true;link.remove();
+      if(attempt<2){
+        console.warn('[一起厨房] 样式加载失败，正在重试：'+name);
+        setTimeout(()=>loadStyle(name,attempt+1).then(resolve),300*(attempt+1));
+      }else{
+        console.warn('[一起厨房] 样式加载失败，已跳过：'+name);
+        (window.__kitchenStyleFailures=window.__kitchenStyleFailures||[]).push(name);
+        resolve(name);
+      }
+    };
+    document.head.append(link);
   });
-  const [pack]=await Promise.all([fetch('kitchen-data.json').then(r=>{
-    if(!r.ok)throw Error('kitchen-data.json');
+  const [pack]=await Promise.all([fetchRetry('kitchen-data.json').then(r=>{
     progress(30,'食材下锅…',1000);return r.json();
-  }),...["style.css","theme-ghibli-apple.css","theme-ghibli-watercolor.css","theme-ghibli-bright-pages.css","theme-kitchen-nav.css","theme-home-mobile.css","theme-demo-route.css","theme-board-shelf.css","theme-kanshan-slip.css"].map(loadStyle)]);
+  }),...["style.css","theme-ghibli-apple.css","theme-ghibli-watercolor.css","theme-ghibli-bright-pages.css","theme-kitchen-nav.css","theme-home-mobile.css","theme-demo-route.css","theme-board-shelf.css","theme-kanshan-slip.css"].map(name=>loadStyle(name))]);
   progress(60,'翻炒中，香味出来啦…',1300);
   const images=pack.images;
   window.KitchenAudioFiles=pack.audio;
