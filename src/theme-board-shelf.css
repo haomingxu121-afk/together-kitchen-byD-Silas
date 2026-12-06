@@ -1,0 +1,9 @@
+/* Hand off the basket when only the height of its compact toolbar remains. */
+[data-board-shelf] > .shelf-sentinel,
+html.ga-theme [data-board-shelf] > .shelf-sentinel {
+  inset: auto 0 var(--shelf-dock-height, 44px);
+}
+
+[data-board-shelf][inert] {
+  visibility: hidden;
+}

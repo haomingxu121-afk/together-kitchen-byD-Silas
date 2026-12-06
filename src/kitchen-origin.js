@@ -1,0 +1,227 @@
+// v31：知乎原文做法。服务端（/api/zhihu/import）和前端（导入弹窗、菜谱）共用同一份规则。
+// 原则：步骤以原文为准，逐字摘出来；看山只做「补充」，并且标明是补充。
+// 1. extract(text)        按原文的「1、」「2.」「第3步」编号切出步骤，逐字保留，不改写。
+// 2. verify(steps, text)  模型整理的步骤必须带一句原文依据（quote），依据要真的出现在原文里，步骤里的数字也要在原文出现过。
+// 3. techniques(text)     认出原文用到的关键技法（炒糖色、豆瓣酱炒红油……），给出口味归类和看山的补充提醒。
+// 4. clean(raw)           存档前清洗，只留白名单字段。
+(() => {
+'use strict';
+const norm = s => String(s || '').replace(/\[图片\]|\[视频\]/g, '').replace(/[\s，。、；：！？,.!?;:“”"'‘’（）()【】\[\]·…—-]/g, '');
+const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const MARK = /(^|[\s。！？；：!?;·|])(?:第\s*)?(\d{1,2}|[一二三四五六七八九十]{1,3})\s*(?:[、:：)）]|[.．](?!\d)|步\s*[：:，,]?)\s*/g;
+function stepNumber(value) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits='零一二三四五六七八九', tens=value.indexOf('十');
+  if (tens<0) return digits.indexOf(value);
+  const [first,last]=value.split('十');
+  return (first?digits.indexOf(first):1)*10+(last?digits.indexOf(last):0);
+}
+
+// 只信任与知乎分享尾签连在一起的标题。保留用户明确粘贴的编号步骤。
+function shareText(input) {
+  const raw=String(input||'').slice(0,12000);
+  const stripURL=s=>s.replace(/https?:\/\/[^\s"'<>【】，。；！？]+/gi,' ').trim();
+  const signature=/\s+[-—–]\s*[^-—–\n]{1,36}的(?:文章|回答|想法|视频)\s*[-—–]\s*知乎/;
+  const hit=signature.exec(raw);
+  if(!hit)return {title:'',body:stripURL(raw)};
+  const prefix=stripURL(raw.slice(0,hit.index));
+  const line=prefix.split(/[\n：:。；！]/).filter(x=>x.trim()).at(-1)||'';
+  const title=line.replace(/^[\s「“《"【]+|[\s」”》"】]+$/g,'').trim();
+  const before=prefix.slice(0,prefix.lastIndexOf(line)).trim();
+  const hasSteps=extract(before).steps.length>0;
+  const after=stripURL(raw.slice(hit.index+hit[0].length));
+  const bodyBefore = splitDishes(before).length ? before : hasSteps ? before.slice(before.search(/(?:第\s*)?(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*(?:步|[、.．:：)）])/)) : '';
+  return {title:title.slice(0,100),body:[bodyBefore,after].filter(Boolean).join('\n')};
+}
+
+// 只把能指回原文的标题当作菜名。编号也可能是步骤，食材罗列本身不是菜单。
+const dishPrefix = /^(?:第\s*[一二三四五六七八九十百零两\d]+\s*(?:道(?:菜(?:品)?)?|款|种)|(?:菜谱|菜品|菜名|食谱)\s*[一二三四五六七八九十\d]*)\s*[：:、.．|｜-]?\s*/;
+const ordinal = /^(?:[（(][一二三四五六七八九十\d]+[）)]|[一二三四五六七八九十\d]{1,3}\s*[、.．)）]|[①②③④⑤⑥⑦⑧⑨⑩])\s*/;
+const generic = /^(?:将|把|取|先|接着|然后|最后|准备|第.步|做法|步骤|原料|食材|材料|用料|配料|调料|锅中|锅里|起锅|热锅|倒入|放入|加入|下入|大火|小火|中火|搅拌|翻炒|做一道)|(?:切成|洗净|去皮|切块|切片|切丝|切段|打散|焯水|备用|盛出|入锅|出锅|炒至|炒熟|炒匀|煮熟|收汁|装盘|怎么|如何|教程|做法|分钟|即可|调味|适量|合集|推荐|分享|喜欢|是一道|很好吃)/;
+const instruction = /^(?:加|放|倒|撒|铺|淋|挤|拌匀|炒出|留底油|翻面|倒油|爆香|捞出|烧开|煮开)|(?:炒|煎|烤|炖|蒸|煮|焖|炸|拌)(?:软|好|熟|匀|香|散|透|开|黄|酥|脆)(?:后|$)|(?:至|搅匀|加热|腌制|腌好|下锅|沥干|去籽|去核|去壳|泡发|改刀|打碎|切(?:滚刀|薄|厚|小|大|细|丁)|炒糖色|炒出糖色|[两\d]面金黄)/;
+const foodWord = /炒|蒸|炖|煎|烤|煲|焖|烧|拌|烩|焗|酿|卤|炸|糖醋|蒜蓉|鱼香|麻婆|宫保|干锅|干煸|地三鲜|蚂蚁上树|佛跳墙|狮子头|可乐鸡|锅包肉|回锅肉|白灼|白切|酸辣|椒盐|葱油|沙拉|布丁|蛋糕|曲奇|冰淇淋|[汤羹粥饭面饼挞茶饮汁]$/;
+const commonFoods = /西红柿|番茄|洋芋|土豆|牛腩|牛肉|排骨|猪肉|肉沫|肉末|肉丝|肉片|鸡蛋|皮蛋|鸡翅|鸡丁|鸡肉|豆腐|青椒|甜椒|虾仁|虾皮|豆角|四季豆|洋葱|胡萝卜|西兰花|包菜|白菜|青菜|茄子|蘑菇|香菇|西葫芦|木耳|菠菜|黄瓜|丝瓜|冬瓜/g;
+function splitDishes(input, {catalog=[]} = {}) {
+  const text = String(input || '').slice(0, 12000).replace(/\r\n?/g, '\n');
+  if (!text.trim()) return [];
+  const ingredients = Array.isArray(catalog) ? catalog.map(x=>x?.name).filter(Boolean) : [];
+  const plausible = (name, labelled, explicit=false) => {
+    if (!/^[\u3400-\u9fffA-Za-z0-9· ]{2,24}$/.test(name) || generic.test(name) || instruction.test(name)) return false;
+    const foods=name.match(commonFoods)||[];
+    if (!explicit && (foods.includes(name) || ingredients.includes(name))) return false;
+    if (explicit || foodWord.test(name)) return true;
+    const mentioned=[...new Set([...foods,...ingredients.filter(x=>name.includes(x))])];
+    const distinct=mentioned.filter(food=>!mentioned.some(other=>other!==food && other.includes(food)));
+    return distinct.length>1 || labelled && (distinct.length>0 || /肉|虾|蛋|鱼|鸡|鸭|腐|菇|瓜|茄|豆|笋|藕|菜|排骨/.test(name));
+  };
+  // 平台有时折叠换行；只在明确的菜标题处恢复段落，保留步骤编号。
+  const boundary=/\n|[^\n](?=第[一二三四五六七八九十\d]+道(?:菜)?[：:、.．\s]|【[^【】\n]{2,24}】|[①②③④⑤⑥⑦⑧⑨⑩])|[。；;！？\s](?=(?:[一二三四五六七八九十]{1,3}|\d{1,2})[、.．](?!\d))/g;
+  const offsets=[0,...Array.from(text.matchAll(boundary),m=>m.index+1),text.length];
+  const sections = [], menu = [];
+  const numberedRuns=new Map();
+  let active;
+  function finish(at) {
+    if (active) { sections.push({name:active.name,text:text.slice(active.start,at).trim()}); active=null; }
+  }
+  for (let i=0;i<offsets.length-1;i++) {
+    const start=offsets[i],end=offsets[i+1],line=text.slice(start,end);
+    const trimmed = line.trim();
+    const inlineMenu = trimmed.match(/^(?:(?:今天|今日|今晚|本周|推荐|家常|分享)(?:的)?)?(?:菜单|菜名|菜谱|菜品|这几道菜|有以下几道菜|这篇(?:提到|介绍)的菜)[：:]\s*(.+)$/);
+    const list = inlineMenu?.[1] || trimmed;
+    if (inlineMenu ? /[、，,；;和与]|以及/.test(list) : list.includes('、')) {
+      const names = list.replace(/[。！!]+$/, '').split(inlineMenu ? /\s*(?:[、，,；;]|以及|和|与)\s*/ : /\s*[、，,；;]\s*/);
+      if (names.length > 1 && names.every(x=>plausible(x,!!inlineMenu))) { menu.push(...names); finish(start); continue; }
+    }
+    const stripped = trimmed.replace(/^#{1,6}\s*|^[-*•]\s+/,'').replace(/^\*\*|\*\*$/g,'');
+    const head = stripped.replace(dishPrefix,'').replace(ordinal,'').trim();
+    const bracket = head.match(/^[【《「](.{2,24}?)[】》」]\s*[：:—-]?\s*(.*)$/);
+    const colon = head.match(/^([^：:\n]{2,26})[：:]\s*(.*)$/);
+    const name = (bracket?.[1] || colon?.[1] || head).replace(/\*\*/g,'').replace(/[。！!]+$/,'').trim();
+    // 数字同时用于步骤，不能只因某个编号短句含有目录食材就判为菜名。
+    const labelled = stripped !== trimmed || !!bracket || !!colon;
+    let heading=plausible(name,labelled,dishPrefix.test(stripped));
+    const ordinalToken=stripped.match(ordinal)?.[0].trim();
+    if (ordinalToken && !labelled) {
+      const digits=ordinalToken.match(/\d+|[一二三四五六七八九十]+|[①②③④⑤⑥⑦⑧⑨⑩]/)[0];
+      const circled='①②③④⑤⑥⑦⑧⑨⑩'.indexOf(digits);
+      const family=circled>=0?'circled':/^\d/.test(digits)?'arabic':'chinese';
+      const n=circled>=0?circled+1:stepNumber(digits);
+      const previous=numberedRuns.get(family);
+      // 单菜的动作序列中，后面的一句即使恰好含有两个食材，也不新开一道菜。
+      // 外层已出现菜名时，仍能在其内层步骤结束后接回下一个菜名。
+      const continuing=previous?.steps && n>previous.n && n!==(previous.outer||0)+1;
+      if (continuing) heading=false;
+      numberedRuns.set(family,{n,outer:heading?n:previous?.outer,steps:!!continuing || !heading && (instruction.test(name)||generic.test(name))});
+    } else if (heading) numberedRuns.clear();
+    if (heading) {
+      finish(start);
+      const rest = bracket?.[2] || colon?.[2];
+      active = {name,start:rest ? start+line.lastIndexOf(rest) : end};
+    }
+  }
+  finish(text.length);
+  const rows = new Map(menu.map(name=>[name,{name,text:''}]));
+  for (const section of sections) {
+    if (!rows.has(section.name) || (!rows.get(section.name).text && section.text)) rows.set(section.name,section);
+  }
+  return rows.size > 1 ? [...rows.values()].slice(0,32) : [];
+}
+// 一段话最多留 120 字，尽量断在句号上
+function trimBody(body) {
+  const t = clip(String(body).replace(/\[图片\]|\[视频\]/g, ''), 400);
+  if (t.length <= 120) return t;
+  const cut = Math.max(...['。', '！', '；'].map(p => t.lastIndexOf(p, 120)));
+  return cut > 30 ? t.slice(0, cut + 1) : t.slice(0, 120) + '…';
+}
+function extract(text) {
+  const t = String(text || '').replace(/\r/g, '').replace(/\n+/g, ' ');
+  const marks = []; let m;
+  MARK.lastIndex = 0;
+  while ((m = MARK.exec(t))) marks.push({ n: stepNumber(m[2]), start: m.index + m[1].length, at: m.index + m[0].length });
+  // 稀疏摘要可能只显示第 2、4 步。保留其原编号，避免把缺失的步骤拼到前一步。
+  let best = [], cur = [];
+  for (const k of marks) {
+    if (k.n < 1) continue;
+    if (!cur.length || k.n <= cur.at(-1).n) cur = [];
+    cur.push(k);
+    if (cur.length > best.length) best = [...cur];
+  }
+  if (best.length < 2) return { steps: [], seen: [], partial: false };
+  const steps = best.map((k, i) => {
+    const end = best[i+1] || marks.find(next => next.start > k.start);
+    const raw = t.slice(k.at, end ? end.start : t.length).replace(/[\s·|]+$/, '').trim();
+    const body = trimBody(raw);
+    const first = body.split(/[，,。]/)[0];
+    const title = first.length >= 2 && first.length <= 8 && first.length < body.replace(/[。！]$/, '').length && !/\d/.test(first) ? first : '';
+    const rest = title ? body.slice(first.length).replace(/^[，,。\s]+/, '') : body;
+    return { n: k.n, title: title || '第 ' + k.n + ' 步', text: rest || body, quote: clip(raw, 200) };
+  }).filter(s => norm(s.text).length >= 2);
+  const tail = t.slice(best.at(-1).at).trim();
+  const partial = best.length !== steps.length || best[0].n !== 1 || best.some((step,i)=>i && step.n !== best[i-1].n + 1) || steps.some(step=>step.quote.length > 120) || !/[。！!？?]\s*$/.test(tail) || /…\s*$/.test(t.trim());
+  return { steps, seen: best.map(k => k.n), partial };
+}
+// 模型整理的步骤：依据句必须逐字出现在原文里；数字必须在原文出现过
+function verify(steps, text) {
+  const body = clip(text, 12000);
+  const quantity = /(?:\d+(?:[.．]\d+)?|[零〇一二两三四五六七八九十百千半]+)\s*(?:摄氏度|分钟|小时|秒钟|毫升|公斤|千克|毫克|克|升|度|秒|勺|匙|片|个|块|次|成|份|撮|%|℃|°[CF]|[gGmMlL]+)?/g;
+  const amounts = value => (value.match(quantity) || []).map(m=>m.replace(/\s/g,''));
+  const out = [];
+  for (const s of Array.isArray(steps) ? steps : []) {
+    const quote = clip(s?.quote, 200), said = clip(s?.text, 120);
+    if (norm(quote).length < 4 || !body.includes(quote) || !said) continue;
+    const confirmed = new Set(amounts(quote));
+    if (amounts(said).some(value=>!confirmed.has(value))) continue;
+    const label = clip(s?.title, 8);
+    const technique = techniques(quote).some(t => t.name === label);
+    const title = label && (quote.includes(label) || technique) ? label : '第 ' + (out.length + 1) + ' 步';
+    // 呈现可定位到原文的依据句。模型只负责选句和分步。
+    out.push({ n: out.length + 1, title, text: trimBody(quote), quote });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+// 技法表：原文出现这些说法时，口味怎么归类、看山补充一句什么。补充的话是看山的经验，界面上会标出来。
+const TECH = [
+  { name: '炒糖色', re: /炒糖色|炒出糖色|糖色/, flavor: '红烧', tip: '糖色炒到琥珀色、冒细密小泡就下肉；颜色发黑会发苦。' },
+  { name: '冰糖上色', re: /冰糖/, flavor: '红烧', tip: '' },
+  { name: '老抽上色', re: /老抽/, flavor: '红烧', tip: '老抽主要上色，咸味靠生抽和盐，别一次放多。' },
+  { name: '豆瓣酱炒红油', re: /豆瓣酱|郫县/, flavor: '香辣', tip: '豆瓣酱小火炒出红油再下主料，火大了会糊。' },
+  { name: '焯水', re: /焯水|焯一下|冷水下锅|撇去浮沫|撇掉浮沫/, flavor: '', tip: '肉冷水下锅焯，水开后撇净浮沫再捞出。' },
+  { name: '过油', re: /过油|炸至|炸一下/, flavor: '', tip: '油温六成热左右再下锅，分批放，油温不会一下掉太多。' },
+  { name: '勾芡', re: /勾芡|水淀粉/, flavor: '', tip: '水淀粉沿锅边淋入，边淋边推，稠了就停。' },
+  { name: '收汁', re: /收汁/, flavor: '', tip: '大火收汁时不停翻动，防止粘锅。' },
+  { name: '清蒸', re: /清蒸/, flavor: '清蒸', tip: '' },
+  { name: '糖醋', re: /糖醋/, flavor: '酸甜', tip: '' },
+  { name: '蒜蓉', re: /蒜蓉/, flavor: '蒜香', tip: '' }
+];
+const FLAVORS = ['红烧', '酱香', '清炖', '清蒸', '香辣', '酸辣', '酸甜', '蒜香', '家常'];
+const KINDS = ['炖菜', '汤', '炒菜', '凉菜', '蒸菜', '烧菜', '煎炸', '其他'];
+function techniques(text) {
+  const t = String(text || ''), found = [];
+  for (const k of TECH) {
+    const m = t.match(k.re);
+    if (m && !found.some(x => x.name === k.name)) found.push({ name: k.name, tip: k.tip, flavor: k.flavor, said: m[0] });
+  }
+  return found;
+}
+function flavorOf(text, techs = techniques(text)) {
+  const f = techs.map(x => x.flavor).find(Boolean);
+  if (f) return f;
+  if (/麻辣|香辣|干辣椒|辣椒油/.test(text)) return '香辣';
+  if (/酸辣/.test(text)) return '酸辣';
+  if (/清炖/.test(text)) return '清炖';
+  if (/酱香|黄豆酱|甜面酱/.test(text)) return '酱香';
+  return '';
+}
+// 存档前清洗
+function clean(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(0, 12).map((s, i) => ({
+    n: Number.isInteger(s?.n) && s.n > 0 && s.n < 100 ? s.n : i + 1,
+    title: clip(s?.title, 8) || '第 ' + (i + 1) + ' 步', text: clip(s?.text, 160), quote: clip(s?.quote, 200)
+  })).filter(s => s.text);
+  if (!steps.length) return null;
+  const techs = (Array.isArray(raw.techniques) ? raw.techniques : []).slice(0, 6).map(x => ({ name: clip(x?.name, 10), tip: clip(x?.tip, 60) })).filter(x => x.name);
+  return {
+    v: 1, path: ['model', 'excerpt', 'pasted'].includes(raw.path) ? raw.path : 'excerpt',
+    numbered: !!raw.numbered, partial: !!raw.partial || raw.steps.length > 12 || raw.steps.some(s=>String(s?.text || '').length > 160),
+    seen: (Array.isArray(raw.seen) ? raw.seen : []).filter(n => Number.isInteger(n) && n > 0 && n < 100).slice(0, 30),
+    flavor: FLAVORS.includes(raw.flavor) ? raw.flavor : '', kind: KINDS.includes(raw.kind) ? raw.kind : '',
+    author: clip(raw.author, 40), ids: (Array.isArray(raw.ids) ? raw.ids : []).map(x => clip(x, 32)).slice(0, 6),
+    techniques: techs, steps
+  };
+}
+// 从一段原文直接得到 origin（不经过模型）
+function fromText(text, extra = {}) {
+  const ex = extract(text);
+  if (!ex.steps.length) return null;
+  const techs = techniques(text);
+  return clean({ ...extra, numbered: true, partial: ex.partial, seen: ex.seen, steps: ex.steps, techniques: techs, flavor: extra.flavor || flavorOf(text, techs) });
+}
+function coverage(origin,scope='excerpt'){
+ const rows=origin?.steps||[],seen=rows.map(s=>s.n),missing=[];
+ if(origin?.numbered&&seen.length){for(let n=1;n<=Math.max(...seen);n++)if(!seen.includes(n))missing.push(n);}
+ return {scope,numbered:!!origin?.numbered,seen,missing,count:rows.length,from:seen[0]||null,to:seen.at(-1)||null,partial:!!origin?.partial,fullText:false};
+}
+globalThis.KitchenOrigin = { shareText,splitDishes,coverage,extract, verify, techniques, flavorOf, clean, fromText, norm, FLAVORS, KINDS };
+})();
