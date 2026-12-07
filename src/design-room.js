@@ -1590,16 +1590,18 @@ document.addEventListener('input',e=>{if(e.target.id==='pantry-search'){
  shelf.querySelector('.pantry-none').hidden=!!hits;return;
 }if(e.target.id==='zh-link')zhihuDraftText=e.target.value});
 document.addEventListener('paste',e=>{
- const t=e.target,txt=e.clipboardData?.getData('text')||'';
- if(!window.KitchenZhihu?.isLink(txt))return;
- if(t?.id==='zh-link'){
+ const t=e.target, main=t?.id==='zh-link', extra=t?.matches?.('[data-import-extra]');
+ if(!main && !extra && (t?.closest?.('input,textarea,select,[contenteditable="true"]') || !['zhcook','table','board','kitchen','opening','diary','book'].includes(view)))return;
+ const txt=window.KitchenZhihu?.clipboardInput(e.clipboardData);
+ if(!txt || !extra && !window.KitchenZhihu.isLink(txt))return;
+ if(main || extra){
   if(t.disabled)return;
   e.preventDefault();
-  t.setRangeText(txt,t.selectionStart,t.selectionEnd,'end');
+  const clean=window.KitchenOrigin.sourceLayout(txt);
+  t.setRangeText(clean,t.selectionStart,t.selectionEnd,'end');
+  if(extra)return;
   zhihuDraftText=t.value;addFromZhihu(t.value);return;
  }
- if(t?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
- if(!['zhcook','table','board','kitchen','opening','diary','book'].includes(view))return;
  e.preventDefault();addFromZhihu(txt);
 });
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target?.id==='zh-link'){e.preventDefault();addFromZhihu(e.target.value)}});
