@@ -14,7 +14,7 @@ body{margin:0;background:#f8f4eb}
 @media(prefers-reduced-motion:reduce){#preview-load .vapor path{animation:none;opacity:0}}
 #preview-load.ready{opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){#preview-load{transition:none}}
-</style><link rel="preload" as="script" href="kitchen.js?v=9e2d43268cab"></head><body><svg width="0" height="0" aria-hidden="true" focusable="false"
+</style><link rel="preload" as="script" href="kitchen.js?v=738a757d43f0"></head><body><svg width="0" height="0" aria-hidden="true" focusable="false"
         style="position:absolute;width:0;height:0;overflow:hidden">
      <defs>
        <filter id="wc-edge" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
@@ -101,7 +101,7 @@ body{margin:0;background:#f8f4eb}
   });
   const [pack]=await Promise.all([fetchRetry('kitchen-data.json?v=40c4189d331a').then(r=>{
     progress(30,'食材下锅…',1000);return r.json();
-  }),...["style.css?v=c82e45d9af27","theme-ghibli-apple.css?v=a0ed8fbce0f3","theme-ghibli-watercolor.css?v=1ab121684690","theme-ghibli-bright-pages.css?v=e9f047d06c2c","theme-kitchen-nav.css?v=cffd7081a081","theme-home-mobile.css?v=b4f24919369c","theme-demo-route.css?v=e5b55d6a0b14","theme-board-shelf.css?v=0c3c48c6b2df","theme-kanshan-slip.css?v=2a450280aaf9"].map(name=>loadStyle(name))]);
+  }),...["style.css?v=daf545fbd034","theme-ghibli-apple.css?v=a0ed8fbce0f3","theme-ghibli-watercolor.css?v=1ab121684690","theme-ghibli-bright-pages.css?v=e9f047d06c2c","theme-kitchen-nav.css?v=cffd7081a081","theme-home-mobile.css?v=b4f24919369c","theme-demo-route.css?v=e5b55d6a0b14","theme-board-shelf.css?v=0c3c48c6b2df","theme-kanshan-slip.css?v=2a450280aaf9"].map(name=>loadStyle(name))]);
   progress(60,'翻炒中，香味出来啦…',1300);
   const images=pack.images;
   window.KitchenAudioFiles=pack.audio;
@@ -259,7 +259,7 @@ body{margin:0;background:#f8f4eb}
   },true);
   progress(90,'马上出锅…',1000);
   await paint();
-  await new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='kitchen.js?v=9e2d43268cab';js.onload=resolve;js.onerror=reject;document.body.append(js)});
+  await new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='kitchen.js?v=738a757d43f0';js.onload=resolve;js.onerror=reject;document.body.append(js)});
   if(!window.KitchenRoom)throw Error('案板未就绪');
   progress(100,'开饭咯！',700);
   await presentation;

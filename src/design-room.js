@@ -978,7 +978,12 @@ function roundTable(t,giftMode=false){
 let zhihuDraftText='';
 function zhihuRow(){
  const full=!roomAvailable();
- return (window.KitchenZhihu?.findForm?.(working())||'')+`<section class="zh-add"><label for="zh-link"><b>粘贴知乎回答或文章链接</b><small>${full?'这桌已放满 8 道，可去餐桌移走一道再添加。':'可连同菜名和原文步骤一起粘贴。看山会先展示来源和做法，确认后放进备菜台。'}</small></label><div class="zh-row"><textarea id="zh-link" rows="2" maxlength="10000" autocomplete="off" placeholder="粘贴知乎链接，也可附上菜谱原文" ${full?'disabled':''}>${esc(zhihuDraftText)}</textarea>${button('zhihuAdd','预览这道菜','','primary',full?'disabled':'')}</div></section>`;
+ return (window.KitchenZhihu?.findForm?.(working())||'')+`<section class="zh-add">
+  <label for="zh-link"><b>粘贴知乎回答或文章链接</b><small>${full?'这桌已放满 8 道，可去餐桌移走一道再添加。':'可连同菜名和原文步骤一起粘贴，预览后逐道勾选。'}</small></label>
+  <div class="zh-example"><span>两道菜示例 · 青椒炒鸡蛋、孜然鸡胸肉</span>${button('zhihuCopyExample','复制示例','','secondary')}</div>
+  <small data-zhihu-example-status role="status"></small>
+  <div class="zh-row"><textarea id="zh-link" rows="2" maxlength="10000" autocomplete="off" placeholder="粘贴知乎链接，也可附上菜谱原文" ${full?'disabled':''}>${esc(zhihuDraftText)}</textarea>${button('zhihuAdd','预览这道菜','','primary',full?'disabled':'')}</div>
+ </section>`;
 }
 function zhihuCookingPage(){
  return '<section class="import-only">'+heading('从知乎导入','先预览来源和做法，一篇有几道可以逐道勾选。陌生链接可补贴菜名或正文。')+zhihuRow()+(state.pastry.tray.some(r=>r.dish.source)?window.KitchenNext.to('ready'):'')+'</section>';
@@ -2163,6 +2168,7 @@ document.addEventListener('click',async e=>{
  }
  case 'plate':serve();break;
  case 'showcaseDinner':serveShowcase();break;
+ case 'zhihuCopyExample':await window.KitchenZhihu.copyImportExample(b.closest('.zh-add'));break;
  case 'zhihuAdd':{const el=document.querySelector('#zh-link');if(el&&!addFromZhihu(el.value))el.focus();break}
  case 'zhihuShare':{const t=tableShown();if(!t?.dishes.length)break;window.KitchenZhihu?.shareTable(t,{returnLink:tableReturnLink(t),people:t.people,dishName:x=>x.name||makePlan(x,t.people).name,taste:x=>{try{return getAdvice(x,t.people,'').taste.title||''}catch{return ''}}});break}
  case 'zhihuDiary':window.KitchenZhihu?.shareDiary(window.KitchenJournal?.day(v));break;

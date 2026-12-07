@@ -352,6 +352,46 @@ async function copy(text) {
   const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.append(t); t.select();
   let ok = false; try { ok = document.execCommand('copy'); } catch { } t.remove(); return ok;
 }
+const importExample = `👩🏻‍🍳做法↓
+
+鸡蛋加少许盐打散，下锅炒熟盛出备用。
+
+锅底留油，蒜末爆香，倒入切好的青椒丝，大火翻炒至断生。
+
+倒入炒好的鸡蛋，加少许生抽、盐调味，快速翻拌均匀就能出锅，清爽不油腻，老少皆宜。
+
+孜然鸡胸肉
+干香孜然、微咸微辣，肉质紧实超解馋
+
+作者：挑剔的味蕾
+链接：https://www.zhihu.com/question/2256762428/answer/2107177875602399740`;
+
+async function copyImportExample(section) {
+  const copied = await copy(importExample);
+  if (!section.isConnected) return;
+  const status = section.querySelector('[data-zhihu-example-status]');
+  const input = section.querySelector('#zh-link');
+  let manual = section.querySelector('[data-zhihu-example-manual]');
+  if (copied) {
+    manual?.remove();
+    status.textContent = input.disabled ? '已复制两道菜的示例。' : '已复制。粘贴到导入框，就能勾选这两道菜。';
+    if (!input.disabled) input.focus({preventScroll:true});
+    return;
+  }
+  if (!manual) {
+    manual = document.createElement('textarea');
+    manual.setAttribute('data-zhihu-example-manual', '');
+    manual.setAttribute('aria-label', '手动复制两道菜示例');
+    manual.readOnly = true;
+    manual.rows = 4;
+    manual.value = importExample;
+    status.after(manual);
+  }
+  status.textContent = '示例已选中，请用系统的复制命令，再粘贴到导入框。';
+  manual.focus();
+  manual.select();
+  manual.setSelectionRange(0, manual.value.length);
+}
 let activeDialog = null;
 async function open(post) {
   activeDialog?.close();
@@ -630,7 +670,7 @@ document.addEventListener('click',event=>{
  document.dispatchEvent(new CustomEvent('kitchen-find-select',{detail:{url:button.dataset.url,title:button.dataset.title}}));
 });
 
-window.KitchenZhihu = { repairLegacy, recognizeName:name=>recognize('',name,'','kitchen'),findForm,previewImport,cancelImport,parse,fromText,fromModel,matchesSource,sourceURL, tableAnswer, diaryAnswer, card, shareTable: (table, o) => open(tableAnswer(table, o)), shareDiary: day => day && open(diaryAnswer(day)), isLink: t => !!window.KitchenOrigin.shareText(t).url };
+window.KitchenZhihu = { repairLegacy, recognizeName:name=>recognize('',name,'','kitchen'),findForm,copyImportExample,previewImport,cancelImport,parse,fromText,fromModel,matchesSource,sourceURL, tableAnswer, diaryAnswer, card, shareTable: (table, o) => open(tableAnswer(table, o)), shareDiary: day => day && open(diaryAnswer(day)), isLink: t => !!window.KitchenOrigin.shareText(t).url };
 })();
 
 
