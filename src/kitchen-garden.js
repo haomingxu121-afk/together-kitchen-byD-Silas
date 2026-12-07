@@ -42,7 +42,7 @@ function load(){
  try{value=JSON.parse(raw)}catch{}
  if(value?.v!==1){
   const list=entries();
-  st={v:1,growthVersion:2,tickets:100,seeds:{bokchoy:1},quick:1,plots:Array(6).fill(null),basket:{},mbasket:{},dex:{},pick:'bokchoy',daily:{day:day(),acted:0,table:0},
+  st={v:1,growthVersion:2,tickets:80,seeds:{bokchoy:1},quick:1,plots:Array(6).fill(null),basket:{},mbasket:{},dex:{},pick:'bokchoy',daily:{day:day(),acted:0,table:0},
    base:{stamps:stamps(),stars:stars(),seen:list.map(r=>r.id)},receipts:{},log:[]};
   // One welcome harvest makes the first visit playable while the player's seeds grow.
   st.plots[0]={id:'bokchoy',at:Date.now()-6*HOUR,boost:0,waters:0,roll:1,kind:'gold',done:1,mut:'',gift:true};

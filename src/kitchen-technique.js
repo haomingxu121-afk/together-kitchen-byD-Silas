@@ -48,7 +48,7 @@ function apply(d,t,items=d.items){
 }
 function detect(title,body){
  const check=s=>{
-  const clean=s.replace(/汤汁|汤色|汤底|收汤/g,'');
+  const clean=s.replace(/汤汁|汤色|汤底|收汤|翻拌|搅拌|抓拌/g,'');
   for(const [t,r] of [['braise',/红烧|糖色|炖|烧|焖|煨|卤/],['soup',/汤|羹/],['stirfry',/炒|爆|熘/],['steam',/蒸/],['cold',/拌|凉/]])if(r.test(clean))return t;
   return '';
  };

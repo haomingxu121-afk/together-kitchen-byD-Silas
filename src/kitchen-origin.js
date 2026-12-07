@@ -21,6 +21,7 @@ const webLink = /https?:\/\/[^\s"'<>【】，。；！？（）()[\]]+/gi;
 const creditLine = /^[ \t]*(?:作者[：:][^\n]*|链接[：:][^\n]*https?:\/\/[^\n]*|来源[：:][ \t]*知乎[ \t]*|著作权归作者所有[^\n]*|商业转载请联系作者获得授权[^\n]*|非商业转载请注明出处[^\n]*)$/gm;
 function sourceLayout(input) {
   return String(input||'').slice(0,12000).replace(/\r\n?/g,'\n')
+    .replace(/https?\\?:\/\/[^\s<>【】，。；！？（）()[\]]+/gi, link=>link.replace(/\\([:./?#=&_-])/g,'$1'))
     .replace(/\\[ \t]*(?=\n|$)/g,'')
     .replace(/\\[ \t]+(?=(?:作者|链接|来源)[：:]|著作权归作者所有)/g,'\n')
     .replace(/(?:^|[ \t]+)(作者[：:][ \t]*[^\n：:]{1,40}?)[ \t]+(?=链接[：:][ \t]*\[?https?:\/\/)/gm,'\n$1\n')
@@ -67,7 +68,7 @@ const ordinal = /^(?:[（(][一二三四五六七八九十\d]+[）)]|[一二三�
 const generic = /^(?:将|把|取|先|接着|然后|最后|准备|第.步|做法|步骤|原料|食材|材料|用料|配料|调料|锅中|锅里|起锅|热锅|倒入|放入|加入|下入|大火|小火|中火|搅拌|翻炒|做一道)|(?:切成|洗净|去皮|切块|切片|切丝|切段|打散|焯水|备用|盛出|入锅|出锅|炒至|炒熟|炒匀|煮熟|收汁|装盘|怎么|如何|教程|做法|分钟|即可|调味|适量|合集|推荐|分享|喜欢|是一道|很好吃)/;
 const instruction = /^(?:加|放|倒|撒|铺|淋|挤|拌匀|炒出|留底油|翻面|倒油|爆香|捞出|烧开|煮开)|(?:炒|煎|烤|炖|蒸|煮|焖|炸|拌)(?:软|好|熟|匀|香|散|透|开|黄|酥|脆)(?:后|$)|(?:至|搅匀|加热|腌制|腌好|下锅|沥干|去籽|去核|去壳|泡发|改刀|打碎|切(?:滚刀|薄|厚|小|大|细|丁)|炒糖色|炒出糖色|[两\d]面金黄)/;
 const foodWord = /炒|蒸|炖|煎|烤|煲|焖|烧|拌|烩|焗|酿|卤|炸|糖醋|蒜蓉|鱼香|麻婆|宫保|干锅|干煸|地三鲜|蚂蚁上树|佛跳墙|狮子头|可乐鸡|锅包肉|回锅肉|白灼|白切|酸辣|椒盐|葱油|沙拉|布丁|蛋糕|曲奇|冰淇淋|[汤羹粥饭面饼挞茶饮汁]$/;
-const commonFoods = /西红柿|番茄|洋芋|土豆|牛腩|牛肉|排骨|猪肉|肉沫|肉末|肉丝|肉片|鸡蛋|皮蛋|鸡翅|鸡丁|鸡肉|豆腐|青椒|甜椒|虾仁|虾皮|豆角|四季豆|洋葱|胡萝卜|西兰花|包菜|白菜|青菜|茄子|蘑菇|香菇|西葫芦|木耳|菠菜|黄瓜|丝瓜|冬瓜/g;
+const commonFoods = /西红柿|番茄|洋芋|土豆|牛腩|牛肉|排骨|猪肉|肉沫|肉末|肉丝|肉片|鸡蛋|皮蛋|鸡翅|鸡丁|鸡胸肉|鸡肉|豆腐|青椒|甜椒|虾仁|虾皮|豆角|四季豆|洋葱|胡萝卜|西兰花|包菜|白菜|青菜|茄子|蘑菇|香菇|西葫芦|木耳|菠菜|黄瓜|丝瓜|冬瓜/g;
 const methodTitle=/^[^\p{L}\p{N}]*(?:做法|制作方法|制作步骤|烹饪步骤|操作步骤)[^\p{L}\p{N}]*$/u;
 const cookingAction=/切|打散|拌匀|搅匀|搅拌|热锅|洗净|焯水|捞出|盛出|装盘|收汁|倒入|倒出|下入|放入|加入|撒上|淋上|翻面|[蒸煮煎炒炖焖炸烤](?:至|到|熟|软|香|匀|透|[\s\d一二三四五六七八九十半])|[大中小]火(?:慢)?[蒸煮煎炒炖焖炸烤]/;
 function methodLayout(text) {
@@ -87,6 +88,11 @@ function untitledDish(prefix, ingredients, explicitNext) {
   const food=ingredients.filter(x=>first.includes(x)).sort((a,b)=>b.length-a.length)[0] || first.match(commonFoods)?.[0];
   if (!food) return null;
   const body=list ? layout.slice(list.index+list[0].length) : layout;
+  // 配料表和操作都提到了同一主味时，可以为无标题的首道菜起一个可核对的暂名。
+  if (list && body.includes(food) && methodParagraphs(layout).length) {
+    const flavor=(list[1].match(/孜然|黑胡椒|椒盐/g)||[]).find(word=>body.includes(word));
+    if (flavor) return {name:flavor+food,text,inferredName:true};
+  }
   for (const clause of body.split(/[。！？；，,\n]/)) {
     const at=clause.indexOf(food);
     if (at<0) continue;
@@ -96,24 +102,38 @@ function untitledDish(prefix, ingredients, explicitNext) {
     if (method) return {name:method+food,text,inferredName:true};
   }
   const lines=body.trim().split('\n');
-  if (explicitNext && methodTitle.test(lines[0]) && lines.slice(1).some(s=>s.includes(food) && cookingAction.test(s))) {
+  if ((explicitNext || list) && methodTitle.test(lines[0]) && lines.slice(1).some(s=>s.includes(food) && cookingAction.test(s))) {
     return {name:food,text,inferredName:true};
   }
   return null;
 }
-function splitDishes(input, {catalog=[]} = {}) {
-  const text = sourceLayout(input).replace(creditLine,'');
+function splitDishes(input, {catalog=[], excerpt=false} = {}) {
+  let text = sourceLayout(input).replace(creditLine,'');
   if (!text.trim()) return [];
   const ingredients = Array.isArray(catalog) ? catalog.map(x=>x?.name).filter(Boolean) : [];
   const plausible = (name, labelled, explicit=false) => {
     if (!/^[\u3400-\u9fffA-Za-z0-9· ]{2,24}$/.test(name) || generic.test(name) || instruction.test(name)) return false;
     const foods=name.match(commonFoods)||[];
     if (!explicit && (foods.includes(name) || ingredients.includes(name))) return false;
+    const prepared=name.match(/^(?:手撕|手拍|拍)(.+)$/)?.[1];
+    if (prepared && (foods.includes(prepared) || ingredients.includes(prepared))) return true;
     if (explicit || foodWord.test(name)) return true;
     const mentioned=[...new Set([...foods,...ingredients.filter(x=>name.includes(x))])];
     const distinct=mentioned.filter(food=>!mentioned.some(other=>other!==food && other.includes(food)));
     return distinct.length>1 || labelled && (distinct.length>0 || /肉|虾|蛋|鱼|鸡|鸭|腐|菇|瓜|茄|豆|笋|藕|菜|排骨/.test(name));
   };
+  // A phone may flatten the copied paragraphs into spaces and leave a bare
+  // next title at the very end. Only split off a plausible food-bearing title.
+  text=text.replace(/([。！？])[ \t]*([\u3400-\u9fff]{2,16})[ \t]*$/, (match,end,name)=>
+    plausible(name,false) && (name.match(commonFoods)||ingredients.some(food=>name.includes(food)))
+      ? end+'\n'+name : match);
+  if (excerpt) {
+    // Flattened Zhihu summaries can join a dish title and its description.
+    // Require the description to end immediately before an ingredient label.
+    text = text.replace(/(^|[。！？；\n])[ \t]*([\u3400-\u9fff]{3,16}?)(鲜咸|咸鲜|酸甜|酸辣|麻辣|清爽|鲜香|香嫩|外酥|软糯|鲜嫩|香辣)(?=[^。！？\n]{0,75}[。！？]?\s*(?:\[图片\]\s*)?(?:食材|主料|用料)[：:])/g,
+      (match, boundary, name, taste) => plausible(name,false) && foodWord.test(name) && (name.match(commonFoods)||[]).length
+        ? boundary+'\n'+name+'\n'+taste : match);
+  }
   // 平台有时折叠换行；只在明确的菜标题处恢复段落，保留步骤编号。
   const boundary=/\n|[^\n](?=第[一二三四五六七八九十\d]+道(?:菜)?[：:、.．\s]|【[^【】\n]{2,24}】|[①②③④⑤⑥⑦⑧⑨⑩])|[。；;！？\s](?=(?:[一二三四五六七八九十]{1,3}|\d{1,2})[、.．](?!\d))/g;
   const offsets=[0,...Array.from(text.matchAll(boundary),m=>m.index+1),text.length];
@@ -140,6 +160,14 @@ function splitDishes(input, {catalog=[]} = {}) {
     // 数字同时用于步骤，不能只因某个编号短句含有目录食材就判为菜名。
     const labelled = stripped !== trimmed || !!bracket || !!colon;
     let heading=plausible(name,labelled,dishPrefix.test(stripped));
+    // “手撕包菜” can also be an instruction inside a stir-fry that already lists cabbage.
+    const handPrep=heading && !labelled && stripped===name && /^(?:手撕|手拍|拍)(.+)$/.exec(name);
+    if (handPrep) {
+      const prior=methodLayout(text.slice(active?.start||0,start));
+      const listed=prior.match(/(?:^|\n)\s*(?:主要食材|主料|食材|用料|原料|材料)\s*[：:]([^\n。；]+)/);
+      const startsRecipe=/^\s*(?:主要食材|主料|食材|用料|原料|材料)\s*[：:]/.test(text.slice(end));
+      if (listed?.[1].includes(handPrep[1]) && !startsRecipe) heading=false;
+    }
     const ordinalToken=stripped.match(ordinal)?.[0].trim();
     if (ordinalToken && !labelled) {
       const digits=ordinalToken.match(/\d+|[一二三四五六七八九十]+|[①②③④⑤⑥⑦⑧⑨⑩]/)[0];
@@ -170,7 +198,7 @@ function splitDishes(input, {catalog=[]} = {}) {
   for (const section of sections) {
     if (!rows.has(section.name) || (!rows.get(section.name).text && section.text)) rows.set(section.name,section);
   }
-  return rows.size > 1 ? [...rows.values()].slice(0,32) : [];
+  return rows.size > 1 || excerpt ? [...rows.values()].slice(0,32) : [];
 }
 // 一段话最多留 120 字，尽量断在句号上
 function trimBody(body) {

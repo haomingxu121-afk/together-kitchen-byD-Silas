@@ -29,6 +29,7 @@ ${tofuSteps.join('\n\n')}
 const headerless = pasted.slice(pasted.indexOf(tofuSteps[0]));
 const markdownCopy = headerless.replace('\n作者：', '\n\n\\\n\\\n作者：')
   .replace(/\n(?=链接：|来源：|著作权)/g, '\\\n');
+const flatExcerpt = '分享8道新手专属快手小炒，零厨艺也能一次成功！ 青椒炒鸡蛋鲜咸清爽，青椒微脆，蛋香柔和。 [图片] 食材：青椒、鸡蛋、蒜 👩🏻‍🍳做法↓ 鸡蛋打散后炒熟。 倒入青椒丝，翻炒至断生。 倒入…';
 const footer = /作者[：:]|链接[：:]|来源[：:]|著作权|转载请|注明出处|https?:\/\//;
 const offlineFile = process.argv[2] || path.join(__dirname, '../一起厨房-Step-3-离线版.html');
 const screenshotDir = process.argv[3];
@@ -115,6 +116,37 @@ async function runCase(browser, url, {width, online, both, supplement = false, f
   }
 }
 
+async function runExcerpt(browser, url, live = false) {
+  const page = await browser.newPage({viewport:{width:375,height:812},hasTouch:true,reducedMotion:'reduce'});
+  try {
+    let requests=0;
+    if(!live) await page.route('**/api/zhihu/resolve', async route=>{
+      requests++;
+      assert.equal(route.request().postDataJSON().title, '');
+      await route.fulfill({json:{provider:'zhihu',sources:[{url:answer,title:'知乎回答',excerpt:flatExcerpt,truncated:true}]}});
+    });
+    await page.goto(url+'#zhcook',{waitUntil:'domcontentloaded'});
+    await page.locator('#zh-link').waitFor();
+    await page.evaluate(()=>KitchenGuide.skipTours());
+    const dialog=page.locator('.zh-import[open]');
+    await paste(page.locator('#zh-link'),answer);
+    await dialog.getByText(/知乎只返回了回答的一部分/).waitFor();
+    assert.equal(await dialog.locator('[data-import-body] h3').textContent(),'青椒炒鸡蛋');
+    assert.equal(await dialog.locator('[data-import-pick]').count(),0);
+    assert.equal(await dialog.locator('[data-import-body] .pet-cite').getAttribute('href'),answer);
+    assert.doesNotMatch(await dialog.locator('.origin-recipe blockquote').textContent(),/豆腐|8道/);
+    await dialog.locator('[data-import-confirm]').click();
+    assert.deepEqual(await page.evaluate(()=>KitchenRoom.mealRows()[0].items.map(i=>i.id).sort()),['egg','pepper']);
+
+    const onlyTofu=tofuSteps.join('\n\n')+'\n作者：'+author+'\n链接：'+answer;
+    await paste(page.locator('#zh-link'),onlyTofu);
+    await dialog.getByText('根据你粘贴的原文识别。',{exact:true}).waitFor();
+    assert.doesNotMatch(await dialog.locator('[data-import-body]').textContent(),/青椒|鸡蛋/);
+    if(!live)assert.equal(requests,1,'用户粘贴菜谱时不请求另一段摘要');
+    console.log('PASS '+(live?'正式站':'本机')+'截断的合集摘要只加入青椒炒鸡蛋，纯豆腐片段单独识别。');
+  } finally {await page.close();}
+}
+
 async function main() {
   const {startKitchen} = await import('./serve-zhihu.mjs');
   const nativeFetch = global.fetch;
@@ -132,6 +164,7 @@ async function main() {
     server = await startKitchen('fixture-only');
     browser = await chromium.launch({channel:'chrome'});
     const onlineUrl = 'http://127.0.0.1:'+server.address().port+'/';
+    await runExcerpt(browser,onlineUrl);
     await runCase(browser, pathToFileURL(path.resolve(offlineFile)).href, {width:1280, online:false, both:true});
     await runCase(browser, onlineUrl, {width:375, online:true, both:false, folded:true});
     await runCase(browser, onlineUrl, {width:375, online:true, both:true, supplement:true});
@@ -139,6 +172,7 @@ async function main() {
     await runCase(browser, onlineUrl, {width:375, online:true, both:true, text:headerless, folded:true});
     await runCase(browser, onlineUrl, {width:375, online:true, both:false, text:markdownCopy, supplement:true});
     if (process.env.KITCHEN_LIVE_URL) {
+      await runExcerpt(browser,process.env.KITCHEN_LIVE_URL,true);
       await runCase(browser, process.env.KITCHEN_LIVE_URL, {width:1280, online:true, both:true, text:markdownCopy});
       await runCase(browser, process.env.KITCHEN_LIVE_URL, {width:375, online:true, both:false, text:headerless});
     }

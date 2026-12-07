@@ -24,14 +24,14 @@ url.hash = 'garden';
     const empty = {journal: 0, stars: 0, recipes: 0, books: 0};
 
     await page.goto(url.href);
-    assert.equal(await wallet.innerText(), '100');
+    assert.equal(await wallet.innerText(), '80');
     assert.deepEqual(await progress(), empty);
     await page.evaluate(() => KitchenGuide.skipTours());
     await page.locator('#gd-wallet .gds-shop-link').click();
     await page.locator('[data-gd="buy"][data-id="cucumber"]').click();
-    await page.waitForFunction(() => document.querySelector('#gd-wallet b')?.textContent === '98');
+    await page.waitForFunction(() => document.querySelector('#gd-wallet b')?.textContent === '78');
     await page.reload();
-    assert.equal(await wallet.innerText(), '98');
+    assert.equal(await wallet.innerText(), '78');
 
     await page.evaluate(() => {
       KitchenJournal.record({vessel: 'plate', items: [{id: 'cucumber', cut: 'slices', method: 'stir'}]});
@@ -66,7 +66,7 @@ url.hash = 'garden';
       store.getItem('unrelated-app') === 'keep' && store.getItem('kitchen-v38:/another-kitchen/:test') === 'keep'
     )), true);
     await page.evaluate(() => KitchenRoom.navigate('garden'));
-    assert.equal(await wallet.innerText(), '100');
+    assert.equal(await wallet.innerText(), '80');
     console.log('PASS fresh wallet, purchase and reload, scoped reset, clean journal and challenge');
   } finally {
     await browser.close();
