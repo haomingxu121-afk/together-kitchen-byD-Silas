@@ -68,6 +68,7 @@ const ordinal = /^(?:[（(][一二三四五六七八九十\d]+[）)]|[一二三�
 const generic = /^(?:将|把|取|先|接着|然后|最后|准备|第.步|做法|步骤|原料|食材|材料|用料|配料|调料|锅中|锅里|起锅|热锅|倒入|放入|加入|下入|大火|小火|中火|搅拌|翻炒|做一道)|(?:切成|洗净|去皮|切块|切片|切丝|切段|打散|焯水|备用|盛出|入锅|出锅|炒至|炒熟|炒匀|煮熟|收汁|装盘|怎么|如何|教程|做法|分钟|即可|调味|适量|合集|推荐|分享|喜欢|是一道|很好吃)/;
 const instruction = /^(?:加|放|倒|撒|铺|淋|挤|拌匀|炒出|留底油|翻面|倒油|爆香|捞出|烧开|煮开)|(?:炒|煎|烤|炖|蒸|煮|焖|炸|拌)(?:软|好|熟|匀|香|散|透|开|黄|酥|脆)(?:后|$)|(?:至|搅匀|加热|腌制|腌好|下锅|沥干|去籽|去核|去壳|泡发|改刀|打碎|切(?:滚刀|薄|厚|小|大|细|丁)|炒糖色|炒出糖色|[两\d]面金黄)/;
 const foodWord = /炒|蒸|炖|煎|烤|煲|焖|烧|拌|烩|焗|酿|卤|炸|糖醋|蒜蓉|鱼香|麻婆|宫保|干锅|干煸|地三鲜|蚂蚁上树|佛跳墙|狮子头|可乐鸡|锅包肉|回锅肉|白灼|白切|酸辣|椒盐|葱油|沙拉|布丁|蛋糕|曲奇|冰淇淋|[汤羹粥饭面饼挞茶饮汁]$/;
+const dishSeasoning=/^(?:孜然|黑胡椒|黑椒|椒盐|五香|咖喱|葱香|蒜香|酱香|香辣|麻辣|酸辣|糖醋|葱油|蒜蓉)(.+)$/;
 const commonFoods = /西红柿|番茄|洋芋|土豆|牛腩|牛肉|排骨|猪肉|肉沫|肉末|肉丝|肉片|鸡蛋|皮蛋|鸡翅|鸡丁|鸡胸肉|鸡肉|豆腐|青椒|甜椒|虾仁|虾皮|豆角|四季豆|洋葱|胡萝卜|西兰花|包菜|白菜|青菜|茄子|蘑菇|香菇|西葫芦|木耳|菠菜|黄瓜|丝瓜|冬瓜/g;
 const methodTitle=/^[^\p{L}\p{N}]*(?:做法|制作方法|制作步骤|烹饪步骤|操作步骤)[^\p{L}\p{N}]*$/u;
 const cookingAction=/切|打散|拌匀|搅匀|搅拌|热锅|洗净|焯水|捞出|盛出|装盘|收汁|倒入|倒出|下入|放入|加入|撒上|淋上|翻面|[蒸煮煎炒炖焖炸烤](?:至|到|熟|软|香|匀|透|[\s\d一二三四五六七八九十半])|[大中小]火(?:慢)?[蒸煮煎炒炖焖炸烤]/;
@@ -82,12 +83,22 @@ function untitledDish(prefix, ingredients, explicitNext) {
   const text=sectionText(prefix);
   const layout=methodLayout(text);
   const list=/^[ \t]*(?:主要食材|主料|食材|用料|原料|材料)[ \t]*[：:][ \t]*([^\n]+)/m.exec(layout);
-  const firstStep=!list && explicitNext ? methodParagraphs(layout,true)[0]?.text : '';
+  const paragraphs=!list ? methodParagraphs(layout,explicitNext) : [];
+  const firstStep=paragraphs[0]?.text;
   if (!list && !firstStep) return null;
   const first=(list?.[1] || firstStep).split(/[、,，；;。]/)[0];
   const food=ingredients.filter(x=>first.includes(x)).sort((a,b)=>b.length-a.length)[0] || first.match(commonFoods)?.[0];
   if (!food) return null;
   const body=list ? layout.slice(list.index+list[0].length) : layout;
+  if (paragraphs.some(step=>step.text.includes('炒'))) {
+    const operations=paragraphs.map(step=>step.text).join('\n');
+    const mentioned=[...new Set([...(operations.match(commonFoods)||[]),...ingredients.filter(name=>operations.includes(name))])];
+    const foods=mentioned.filter(name=>!mentioned.some(other=>other!==name && other.includes(name)));
+    const protein=foods.find(name=>/蛋$|肉$|肉丝$|肉片$|鸡丁$|虾仁$/.test(name));
+    if (foods.length===2 && protein) {
+      return {name:foods.find(name=>name!==protein)+'炒'+protein,text,inferredName:true};
+    }
+  }
   // 配料表和操作都提到了同一主味时，可以为无标题的首道菜起一个可核对的暂名。
   if (list && body.includes(food) && methodParagraphs(layout).length) {
     const flavor=(list[1].match(/孜然|黑胡椒|椒盐/g)||[]).find(word=>body.includes(word));
@@ -102,7 +113,7 @@ function untitledDish(prefix, ingredients, explicitNext) {
     if (method) return {name:method+food,text,inferredName:true};
   }
   const lines=body.trim().split('\n');
-  if ((explicitNext || list) && methodTitle.test(lines[0]) && lines.slice(1).some(s=>s.includes(food) && cookingAction.test(s))) {
+  if (methodTitle.test(lines[0]) && lines.slice(1).some(s=>s.includes(food) && cookingAction.test(s))) {
     return {name:food,text,inferredName:true};
   }
   return null;
@@ -111,12 +122,19 @@ function splitDishes(input, {catalog=[], excerpt=false} = {}) {
   let text = sourceLayout(input).replace(creditLine,'');
   if (!text.trim()) return [];
   const ingredients = Array.isArray(catalog) ? catalog.map(x=>x?.name).filter(Boolean) : [];
+  const foodEnding=name=>(name.match(commonFoods)||[]).concat(ingredients).some(food=>name.endsWith(food));
   const plausible = (name, labelled, explicit=false) => {
     if (!/^[\u3400-\u9fffA-Za-z0-9· ]{2,24}$/.test(name) || generic.test(name) || instruction.test(name)) return false;
+    if (!explicit && /^(?:口感|肉质)|(?:开胃|解馋|下饭|浓郁|适口|清爽|微辣|微咸|可口|滑嫩|爽脆|老少皆宜)$/.test(name)) return false;
     const foods=name.match(commonFoods)||[];
     if (!explicit && (foods.includes(name) || ingredients.includes(name))) return false;
     const prepared=name.match(/^(?:手撕|手拍|拍)(.+)$/)?.[1];
     if (prepared && (foods.includes(prepared) || ingredients.includes(prepared))) return true;
+    const seasoned=dishSeasoning.exec(name)?.[1];
+    if (seasoned) {
+      if (/(?:调料|香料|调味料|料粉|酱汁|料汁|撒上|翻拌|拌匀|均匀|备用|少许|适量)/.test(seasoned)) return false;
+      if (foods.includes(seasoned) || ingredients.includes(seasoned)) return true;
+    }
     if (explicit || foodWord.test(name)) return true;
     const mentioned=[...new Set([...foods,...ingredients.filter(x=>name.includes(x))])];
     const distinct=mentioned.filter(food=>!mentioned.some(other=>other!==food && other.includes(food)));
@@ -127,6 +145,11 @@ function splitDishes(input, {catalog=[], excerpt=false} = {}) {
   text=text.replace(/([。！？])[ \t]*([\u3400-\u9fff]{2,16})[ \t]*$/, (match,end,name)=>
     plausible(name,false) && (name.match(commonFoods)||ingredients.some(food=>name.includes(food)))
       ? end+'\n'+name : match);
+  // A copied title can precede a tasting note without a second ingredient list.
+  // Require an independently recognizable dish and a separate descriptive phrase.
+  text=text.replace(/(^|[。！？；\n])[ \t]*([\u3400-\u9fff]{2,16})[ \t]+(?=干香|焦香|鲜香|鲜咸|咸鲜|酸甜|香嫩|香酥|酥脆|软糯|爽脆|微辣|清爽|口感|肉质|外酥)/g,
+    (match,boundary,name)=>plausible(name,false) && (name.match(commonFoods)||ingredients.some(food=>name.includes(food)))
+      ? boundary+'\n'+name+'\n' : match);
   if (excerpt) {
     // Flattened Zhihu summaries can join a dish title and its description.
     // Require the description to end immediately before an ingredient label.
@@ -184,7 +207,8 @@ function splitDishes(input, {catalog=[], excerpt=false} = {}) {
     if (heading) {
       if (!active && !sections.length && !menu.length) {
         const prefix=text.slice(0,start);
-        const explicitNext=/^#{1,6}\s/.test(trimmed) || !!bracket || dishPrefix.test(stripped) || /(?:^|\n)\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(prefix);
+        const seasonedHeading=dishSeasoning.test(name) && foodEnding(name);
+        const explicitNext=seasonedHeading || /^#{1,6}\s/.test(trimmed) || !!bracket || dishPrefix.test(stripped) || /(?:^|\n)\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(prefix);
         const inferred=untitledDish(prefix,ingredients,explicitNext);
         if (inferred) sections.push(inferred);
       }

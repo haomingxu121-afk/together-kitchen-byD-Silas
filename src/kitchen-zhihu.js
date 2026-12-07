@@ -477,11 +477,13 @@ function previewImport(text,confirm,roomLeft=()=>8){
    return points+'<p data-src="'+(p.sourceMeasured?'verified':'kitchen')+'">'+esc(basisNote)+'</p>'+ '<table class="zh-map"><thead><tr><th>'+saidLabel+'</th><th>厨房里</th></tr></thead><tbody>'+(rec.mapping||[]).map(m=>'<tr class="is-'+esc(m.kind)+'"><td data-label="'+saidLabel+'">'+esc(m.said)+'</td><td data-label="厨房里">'+esc(m.to)+'</td></tr>').join('')+'</tbody></table>'+originPreview(rec);
  }
  function menuItem(rec,index){
-   const summary=rec.ok?rec.ids.map(nm).join('、'):'厨房里暂时没有匹配的食材';
+   const stepCount=rec.origin?.steps.length||0;
+   const coverage=stepCount?'原文做法 '+stepCount+' 步':rec.sourceBasis==='title'?'仅有菜名':'未识别到原文步骤';
+   const summary=rec.ok?[rec.inferredName?'按做法暂拟菜名':'',rec.ids.map(nm).join('、'),coverage].filter(Boolean).join(' · '):'厨房里暂时没有匹配的食材';
    const detail=rec.ok?'<details><summary>看食材和做法</summary>'+mapping(rec,rec.sourceBasis)+'</details>':'';
    const selected=chosen.selected.has(index)?' checked':'';
    return '<div class="zh-menu-item"><label><input type="checkbox" data-import-dish value="'+index+'"'+selected+(rec.ok?'':' disabled')+'>'+
-     '<span><strong>'+esc(rec.name)+'</strong><small>'+(rec.inferredName?'按做法暂拟菜名 · ':'')+esc(summary)+'</small></span></label>'+detail+'</div>';
+     '<span><strong>'+esc(rec.name)+'</strong><small>'+esc(summary)+'</small></span></label>'+detail+'</div>';
  }
  function render(note,index=0){
    if(finished)return;
